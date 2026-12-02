@@ -4,8 +4,13 @@
 # copyright notice and full license details.
 #
 
+import logging
+
+from django.core.files.base import ContentFile
 from django.db import models
 from django.db.models import Q
+
+logger = logging.getLogger(__name__)
 
 
 class Document(models.Model):
@@ -59,3 +64,39 @@ class Document(models.Model):
 
     def __str__(self):
         return self.filename
+
+    def copy(self, new_project):
+        """
+        Copy a ready project document to another project, with a file of its
+        own, so deleting either document never removes the other's file.
+
+        Returns None for a document that is not ready: one still processing has
+        no chunks to copy, and a failed one is not searchable. The chunks are
+        not copied here; see `chatbot_documents.copy_project_document`.
+        """
+        if self.status != self.Status.READY:
+            return None
+        new_document = Document(
+            filename=self.filename,
+            project=new_project,
+            status=self.status,
+            error=self.error,
+            chunk_count=self.chunk_count,
+            processing_started_at=self.processing_started_at,
+        )
+        if self.file:
+            try:
+                with self.file.open("rb") as source:
+                    content = source.read()
+            except FileNotFoundError:
+                # already missing from the original; do not fail the whole copy
+                logger.warning(f"the file of document {self.id} is missing")
+            else:
+                new_document.file.save(self.filename, ContentFile(content), save=False)
+        try:
+            new_document.save()
+        except Exception:
+            if new_document.file:
+                new_document.file.storage.delete(new_document.file.name)
+            raise
+        return new_document
