@@ -49,7 +49,11 @@ export const Default: Story = {
     const canvas = within(canvasElement);
     expect(canvas.getByText("Project: model parameters")).toBeInTheDocument();
     expect(await canvas.findByText("pk-guidelines.pdf")).toBeInTheDocument();
-    expect(canvas.getByText("Ready · 42 chunks")).toBeInTheDocument();
+    expect(canvas.getByText("Ready")).toBeInTheDocument();
+    expect(canvas.queryByText(/chunks/)).not.toBeInTheDocument();
+    expect(
+      canvas.getByRole("link", { name: "pk-guidelines.pdf" }),
+    ).toHaveAttribute("href", "/api/documents/1/download/");
     expect(canvas.getByText("broken.pdf")).toBeInTheDocument();
     expect(
       canvas.getByText("Failed: Could not extract text"),
