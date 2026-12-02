@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   IconButton,
+  Link,
   List,
   ListItem,
   ListItemText,
@@ -45,9 +46,7 @@ function statusText(doc: DocumentRead): string {
   if (doc.status === "processing") return "Processing…";
   if (doc.status === "failed")
     return `Failed${doc.error ? `: ${doc.error}` : ""}`;
-  return doc.chunk_count != null
-    ? `Ready · ${doc.chunk_count} chunks`
-    : "Ready";
+  return "Ready";
 }
 
 const DocumentList: FC<DocumentListProps> = ({
@@ -222,7 +221,17 @@ const DocumentList: FC<DocumentListProps> = ({
               >
                 <ListItemText
                   sx={{ px: 2, pr: 5, py: 0.5 }}
-                  primary={doc.filename}
+                  primary={
+                    <Link
+                      href={`/api/documents/${doc.id}/download/`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      underline="hover"
+                      color="inherit"
+                    >
+                      {doc.filename}
+                    </Link>
+                  }
                   secondary={
                     <Box
                       component="span"
