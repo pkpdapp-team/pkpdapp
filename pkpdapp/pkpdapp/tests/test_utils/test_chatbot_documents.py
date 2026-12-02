@@ -461,6 +461,42 @@ class ProjectDocumentTestCase(TestCase):
         count = self.qdrant.count(chatbot_documents.PROJECT_COLLECTION).count
         self.assertEqual(count, 1)
 
+    def test_copy_project_document_reuses_the_chunks_for_the_copy(self):
+        original = self.add("mine.pdf", "TMDD in my own data", count=3)
+        copy = make_project_document("mine.pdf", self.other)
+        with mock.patch.object(
+            chatbot_documents, "embed", side_effect=AssertionError("embedded")
+        ):
+            count = chatbot_documents.copy_project_document(
+                old_document_id=original.id, new_document=copy
+            )
+        self.assertEqual(count, 3)
+        # the original is untouched, and the copy is searchable on its own
+        total = self.qdrant.count(chatbot_documents.PROJECT_COLLECTION).count
+        self.assertEqual(total, 6)
+        for project, document in ((self.project, original), (self.other, copy)):
+            hits = [h for h in self.search("TMDD", project) if h["project"]]
+            self.assertEqual(len(hits), 3)
+            self.assertEqual({h["document_id"] for h in hits}, {document.id})
+            self.assertEqual({h["project_id"] for h in hits}, {project.id})
+
+    def test_copy_project_document_twice_does_not_duplicate_chunks(self):
+        original = self.add("mine.pdf", "TMDD", count=2)
+        copy = make_project_document("mine.pdf", self.other)
+        for _ in range(2):
+            chatbot_documents.copy_project_document(
+                old_document_id=original.id, new_document=copy
+            )
+        total = self.qdrant.count(chatbot_documents.PROJECT_COLLECTION).count
+        self.assertEqual(total, 4)
+
+    def test_copy_project_document_without_a_collection_copies_nothing(self):
+        copy = make_project_document("mine.pdf", self.other)
+        count = chatbot_documents.copy_project_document(
+            old_document_id=12345, new_document=copy
+        )
+        self.assertEqual(count, 0)
+
     def test_delete_project_document_removes_only_its_chunks(self):
         first = self.add("one.pdf", "TMDD one")
         self.add("two.pdf", "TMDD two")

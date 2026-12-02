@@ -294,7 +294,9 @@ def _stored_hashes(
     }
 
 
-def _scroll_all(qdrant: QdrantClient, collection: str, **scroll_args):
+def _scroll_all(
+    qdrant: QdrantClient, collection: str, with_vectors: bool = False, **scroll_args
+):
     """Every point of the collection (that matches the filter), page by page."""
     offset = None
     while True:
@@ -302,7 +304,7 @@ def _scroll_all(qdrant: QdrantClient, collection: str, **scroll_args):
             collection,
             limit=SCROLL_BATCH_SIZE,
             offset=offset,
-            with_vectors=False,
+            with_vectors=with_vectors,
             **scroll_args,
         )
         yield from points
@@ -478,6 +480,43 @@ def add_project_document(
         point_id_fn=project_point_id,
     )
     return len(tagged)
+
+
+def copy_project_document(old_document_id: int, new_document: Document) -> int:
+    """Store the chunks of a project's document again for its copy.
+
+    The stored vectors are reused, so nothing is embedded. Returns the number
+    of chunks copied.
+    """
+    qdrant = get_qdrant()
+    if not qdrant.collection_exists(PROJECT_COLLECTION):
+        return 0
+    # a retry must not leave stale chunks behind
+    delete_project_document(document_id=new_document.id)
+    points = _scroll_all(
+        qdrant,
+        PROJECT_COLLECTION,
+        with_vectors=True,
+        scroll_filter=_project_filter("document_id", old_document_id),
+        with_payload=True,
+    )
+    new_points = []
+    for point in points:
+        payload = {
+            **point.payload,
+            "project_id": new_document.project_id,
+            "document_id": new_document.id,
+        }
+        new_points.append(
+            models.PointStruct(
+                id=project_point_id(chunk=payload),
+                vector=point.vector,
+                payload=payload,
+            )
+        )
+    if new_points:
+        qdrant.upsert(PROJECT_COLLECTION, points=new_points)
+    return len(new_points)
 
 
 def delete_project_document(document_id: int) -> None:

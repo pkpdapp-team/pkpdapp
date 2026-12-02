@@ -18,7 +18,7 @@ import re
 from django.test import TestCase
 
 from pkpdapp import models as m
-from pkpdapp.tests.copy_fixtures import build_maximal_project
+from pkpdapp.tests.copy_fixtures import TempMediaMixin, build_maximal_project
 from pkpdapp.tests.test_models.test_copy_coverage import COMMON_EXCLUDED, COPY_REGISTRY
 
 
@@ -88,6 +88,7 @@ SCOPE = {
         }.values()),
         lambda o: tuple(sorted([_vkey(o.distribution_1.variable),
                                 _vkey(o.distribution_2.variable)]))),
+    m.Document: (lambda p: list(p.documents.all()), lambda o: o.filename),
     m.Covariate: (lambda p: list(p.covariates.all()), lambda o: o.name),
     m.CovariatePopulation: (
         lambda p: list(m.CovariatePopulation.objects.filter(covariate__project=p)),
@@ -137,6 +138,8 @@ ALLOWED_AT_DEFAULT = {
     (m.Protocol, "amount_unit"): "optional",
     (m.Dataset, "datetime"): "set by auto_now",
     (m.BiomarkerType, "variable"): "set on all types",
+    (m.Document, "status"): "only ready documents are copied, which is the default",
+    (m.Document, "error"): "a ready document has no error",
 }
 
 
@@ -151,7 +154,7 @@ def comparable_fields(model):
     ]
 
 
-class TestProjectCopyRoundTrip(TestCase):
+class TestProjectCopyRoundTrip(TempMediaMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.project = build_maximal_project()

@@ -9,7 +9,11 @@
 #
 import datetime
 
+import tempfile
+
 from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
+from django.test import override_settings
 
 from pkpdapp.models import (
     Biomarker,
@@ -23,6 +27,7 @@ from pkpdapp.models import (
     Dataset,
     DerivedVariable,
     Distribution,
+    Document,
     EfficacyExperiment,
     PharmacodynamicModel,
     PharmacokineticModel,
@@ -50,6 +55,23 @@ SCALAR_OVERRIDES = {
     ("Correlation", "coefficient"): 0.45,
     ("Distribution", "variance"): 0.7,
 }
+
+
+class TempMediaMixin:
+    """Keep the files of a test case's documents out of the real MEDIA_ROOT.
+
+    Put it before TestCase in the bases, so that it is set up before
+    ``setUpTestData`` builds the project.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        media = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(media.cleanup)
+        override = override_settings(MEDIA_ROOT=media.name)
+        override.enable()
+        cls.addClassCleanup(override.disable)
+        super().setUpClass()
 
 
 def _is_unset(obj, field):
@@ -353,6 +375,13 @@ def build_maximal_project():
     SimulationYAxis.objects.create(plot=plot, variable=a1, right=True)
     SimulationSlider.objects.create(simulation=sim, variable=cl)
     SimulationCxLine.objects.create(plot=plot, value=1.5)
+
+    # --- document (a ready upload; shared ones belong to no project)
+    document = Document(
+        filename="my document.pdf", project=project, chunk_count=7,
+        processing_started_at=datetime.datetime(
+            2024, 5, 6, 7, 8, 9, tzinfo=datetime.timezone.utc))
+    document.file.save("my document.pdf", ContentFile(b"%PDF-1.4 maximal"))
 
     project.refresh_from_db()
     return project

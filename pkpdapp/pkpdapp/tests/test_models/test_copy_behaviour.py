@@ -11,11 +11,12 @@ copy, access handling, atomicity and the API endpoint.
 from unittest import mock
 
 from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
 from django.test import TestCase
 from rest_framework.test import APIClient
 
 from pkpdapp import models as m
-from pkpdapp.tests.copy_fixtures import build_maximal_project
+from pkpdapp.tests.copy_fixtures import TempMediaMixin, build_maximal_project
 
 
 def make_empty_project(name="empty"):
@@ -78,7 +79,7 @@ class TestCopyEdgeCases(TestCase):
         self.assertNotEqual(new_compound.use_efficacy_id, chosen.id)
 
 
-class TestCopyIndependence(TestCase):
+class TestCopyIndependence(TempMediaMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.project = build_maximal_project()
@@ -163,6 +164,115 @@ class TestCopyIndependence(TestCase):
         )
 
 
+class TestCopyDocuments(TempMediaMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.project = make_empty_project()
+        cls.ready = cls.add_document("ready.pdf", m.Document.Status.READY)
+        cls.processing = cls.add_document(
+            "processing.pdf", m.Document.Status.PROCESSING
+        )
+        cls.failed = cls.add_document("failed.pdf", m.Document.Status.FAILED)
+        # a shared document belongs to no project, so it is never copied
+        shared = m.Document(filename="shared.pdf", project=None)
+        shared.file.save("shared.pdf", ContentFile(b"%PDF-1.4 shared"))
+
+    @classmethod
+    def add_document(cls, name, status):
+        document = m.Document(filename=name, project=cls.project, status=status)
+        document.file.save(name, ContentFile(b"%PDF-1.4 " + name.encode()))
+        return document
+
+    def test_only_ready_documents_are_copied(self):
+        new_project = self.project.copy()
+        self.assertEqual(
+            list(new_project.documents.values_list("filename", flat=True)),
+            ["ready.pdf"],
+        )
+
+    def test_the_copy_has_a_file_of_its_own(self):
+        new_document = self.project.copy().documents.get()
+        self.assertNotEqual(new_document.file.name, self.ready.file.name)
+        with new_document.file.open("rb") as new, self.ready.file.open("rb") as old:
+            self.assertEqual(new.read(), old.read())
+
+    def test_deleting_the_original_keeps_the_copys_file(self):
+        # its own document, as deleting removes the file for good
+        original = self.add_document("own.pdf", m.Document.Status.READY)
+        new_document = self.project.copy().documents.get(filename="own.pdf")
+        storage = new_document.file.storage
+        with self.captureOnCommitCallbacks(execute=True):
+            original.delete()
+        self.assertTrue(storage.exists(new_document.file.name))
+
+    def test_a_missing_file_does_not_fail_the_copy(self):
+        missing = self.add_document("missing.pdf", m.Document.Status.READY)
+        missing.file.storage.delete(missing.file.name)
+        new_project = self.project.copy()
+        self.assertTrue(new_project.documents.filter(filename="missing.pdf").exists())
+
+    def test_chunks_are_copied_once_the_copy_is_committed(self):
+        with mock.patch(
+            "pkpdapp.utils.chatbot_documents.document_search_enabled",
+            return_value=True,
+        ), mock.patch(
+            "pkpdapp.utils.chatbot_documents.copy_project_document",
+            return_value=0,
+        ) as copy_chunks:
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                new_document = self.project.copy().documents.get()
+            copy_chunks.assert_not_called()
+            for callback in callbacks:
+                callback()
+        copy_chunks.assert_called_once_with(
+            old_document_id=self.ready.id, new_document=new_document
+        )
+
+    def test_chunks_are_not_copied_when_document_search_is_off(self):
+        with mock.patch(
+            "pkpdapp.utils.chatbot_documents.document_search_enabled",
+            return_value=False,
+        ), mock.patch(
+            "pkpdapp.utils.chatbot_documents.copy_project_document"
+        ) as copy_chunks:
+            with self.captureOnCommitCallbacks(execute=True):
+                new_project = self.project.copy()
+        copy_chunks.assert_not_called()
+        self.assertEqual(new_project.documents.count(), 1)
+
+    def test_a_copy_that_finds_no_chunks_marks_the_document_failed(self):
+        # the original says it has chunks, but none are stored
+        m.Document.objects.filter(pk=self.ready.pk).update(chunk_count=3)
+        with mock.patch(
+            "pkpdapp.utils.chatbot_documents.document_search_enabled",
+            return_value=True,
+        ), mock.patch(
+            "pkpdapp.utils.chatbot_documents.copy_project_document",
+            return_value=0,
+        ), mock.patch("pkpdapp.utils.chatbot_documents.delete_project_document"):
+            with self.captureOnCommitCallbacks(execute=True):
+                new_project = self.project.copy()
+        self.assertEqual(
+            new_project.documents.get().status, m.Document.Status.FAILED
+        )
+
+    def test_failing_chunk_copy_marks_the_document_failed_not_the_copy(self):
+        with mock.patch(
+            "pkpdapp.utils.chatbot_documents.document_search_enabled",
+            return_value=True,
+        ), mock.patch(
+            "pkpdapp.utils.chatbot_documents.copy_project_document",
+            side_effect=RuntimeError("qdrant is down"),
+        ), mock.patch("pkpdapp.utils.chatbot_documents.delete_project_document"):
+            with self.captureOnCommitCallbacks(execute=True):
+                new_project = self.project.copy()
+        new_document = new_project.documents.get()
+        self.assertEqual(new_document.status, m.Document.Status.FAILED)
+        self.assertIn("qdrant is down", new_document.error)
+        self.ready.refresh_from_db()
+        self.assertEqual(self.ready.status, m.Document.Status.READY)
+
+
 class TestCopyAccess(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user(username="owner", password="x")
@@ -193,7 +303,7 @@ class TestCopyAccess(TestCase):
         self.assertEqual(self.project.projectaccess_set.count(), 2)
 
 
-class TestCopyAtomicity(TestCase):
+class TestCopyAtomicity(TempMediaMixin, TestCase):
     def test_failure_part_way_leaves_nothing_behind(self):
         project = build_maximal_project()
         counts = (
@@ -202,6 +312,7 @@ class TestCopyAtomicity(TestCase):
             m.Dataset.objects.count(),
             m.CombinedModel.objects.count(),
             m.Protocol.objects.count(),
+            m.Document.objects.count(),
         )
         with mock.patch.object(
             m.Simulation, "copy", side_effect=RuntimeError("boom")
@@ -216,8 +327,29 @@ class TestCopyAtomicity(TestCase):
                 m.Dataset.objects.count(),
                 m.CombinedModel.objects.count(),
                 m.Protocol.objects.count(),
+                m.Document.objects.count(),
             ),
         )
+
+    def test_failing_document_copy_removes_the_files_already_stored(self):
+        project = build_maximal_project()
+        second = m.Document(filename="second.pdf", project=project)
+        second.file.save("second.pdf", ContentFile(b"%PDF-1.4 second"))
+        storage = second.file.storage
+        before = set(storage.listdir("documents")[1])
+        real_copy = m.Document.copy
+        calls = []
+
+        def copy_then_fail(document, new_project):
+            if calls:
+                raise RuntimeError("boom")
+            calls.append(document)
+            return real_copy(document, new_project)
+
+        with mock.patch.object(m.Document, "copy", copy_then_fail):
+            with self.assertRaises(RuntimeError):
+                project.copy()
+        self.assertEqual(before, set(storage.listdir("documents")[1]))
 
 
 class TestCopyApi(TestCase):

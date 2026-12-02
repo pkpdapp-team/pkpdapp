@@ -10,6 +10,9 @@ from django.utils import timezone
 from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.urls import reverse
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def get_species_weight_unit():
@@ -97,7 +100,7 @@ class Project(models.Model):
 
     def copy(self, user=None):
         """
-        Copy the project, including all datasets, models and users.
+        Copy the project, including all datasets, models, documents and users.
 
         The copy is atomic: if anything fails, nothing is left behind.
         """
@@ -180,7 +183,57 @@ class Project(models.Model):
                 project=new_project,
                 read_only=False,
             )
+        # last, so that nothing which can fail comes after a file is stored
+        self._copy_documents(new_project)
         return new_project
+
+    def _copy_documents(self, new_project):
+        copied = []
+        try:
+            for document in self.documents.all():
+                new_document = document.copy(new_project)
+                if new_document is not None:
+                    copied.append((document.id, new_document))
+        except Exception:
+            # the rollback removes the rows, but not the files
+            for _, new_document in copied:
+                if new_document.file:
+                    new_document.file.storage.delete(new_document.file.name)
+            raise
+        if copied:
+            transaction.on_commit(lambda: _copy_document_chunks(copied))
+
+
+def _copy_document_chunks(copied_documents):
+    """Store the chunks of copied documents for their copies.
+
+    Runs once the project copy is committed, so a rolled back copy leaves
+    nothing behind. A failure only marks that document failed, so the user can
+    retry it, and never undoes the copy.
+    """
+    # imported here: chatbot_documents imports the models
+    from pkpdapp.utils import chatbot_documents
+
+    if not chatbot_documents.document_search_enabled():
+        return
+    for old_id, new_document in copied_documents:
+        try:
+            count = chatbot_documents.copy_project_document(
+                old_document_id=old_id, new_document=new_document
+            )
+            if count != (new_document.chunk_count or 0):
+                raise chatbot_documents.DocumentsError(
+                    f"copied {count} chunks of {new_document.chunk_count}"
+                )
+        except Exception as error:
+            logger.exception(f"could not copy the chunks of document {old_id}")
+            try:
+                chatbot_documents.record_failure(
+                    document_id=new_document.id, error=error
+                )
+            except Exception:
+                # the remaining documents still get their chunks
+                logger.exception(f"could not mark document {new_document.id} failed")
 
 
 class ProjectAccess(models.Model):
