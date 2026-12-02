@@ -3,7 +3,7 @@ import { RootState } from "../../app/store";
 import { KindEnum } from "../../app/backendApi";
 
 export const MIN_CHAT_WIDTH = 320;
-export const DEFAULT_CHAT_WIDTH = 380;
+export const DEFAULT_CHAT_WIDTH = 460;
 export const MAX_CHAT_WIDTH = 700;
 
 interface ChatState {
