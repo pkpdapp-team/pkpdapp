@@ -169,7 +169,9 @@ class TestCopyDocuments(TempMediaMixin, TestCase):
     def setUpTestData(cls):
         cls.project = make_empty_project()
         cls.ready = cls.add_document("ready.pdf", m.Document.Status.READY)
-        cls.processing = cls.add_document("processing.pdf", m.Document.Status.PROCESSING)
+        cls.processing = cls.add_document(
+            "processing.pdf", m.Document.Status.PROCESSING
+        )
         cls.failed = cls.add_document("failed.pdf", m.Document.Status.FAILED)
         # a shared document belongs to no project, so it is never copied
         shared = m.Document(filename="shared.pdf", project=None)
