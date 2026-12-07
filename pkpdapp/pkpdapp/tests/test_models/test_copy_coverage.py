@@ -101,6 +101,11 @@ COPY_REGISTRY = {
     m.Simulation: {"project": "set to new project"},
     m.SimulationPlot: {"simulation": "set to new simulation"},
     m.SimulationCxLine: {"plot": "set to new plot"},
+    m.Document: {
+        "project": "set to new project",
+        "created_at": "auto timestamp",
+        "file": "saved as a new file, so its name differs",
+    },
     m.Compound: {},
     m.EfficacyExperiment: {"compound": "set to new compound"},
 }
@@ -110,7 +115,6 @@ NOT_COPIED = {
     m.Conversation: "chat history is per user/project and not duplicated",
     m.Message: "chat history is per user/project and not duplicated",
     m.PharmacodynamicModel: "library model referenced by CombinedModel, not copied",
-    m.Document: "shared library documents and project uploads are not duplicated",
 }
 
 
