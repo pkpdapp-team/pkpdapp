@@ -14,7 +14,10 @@ class Migration(migrations.Migration):
             field=models.URLField(
                 blank=True,
                 default='',
-                help_text='The page this document was fetched from; empty for an upload.',
+                help_text=(
+                    'The page this document was fetched from; '
+                    'empty for an upload.'
+                ),
                 max_length=2048,
             ),
         ),
@@ -31,7 +34,10 @@ class Migration(migrations.Migration):
             model_name='document',
             name='file',
             field=models.FileField(
-                help_text="The PDF, or for a document with a source URL, the page's HTML.",
+                help_text=(
+                    "The PDF, or for a document with a source URL, "
+                    "the page's HTML."
+                ),
                 upload_to='documents/',
             ),
         ),
@@ -46,7 +52,10 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name='document',
             constraint=models.UniqueConstraint(
-                condition=models.Q(('project__isnull', True), models.Q(('source_url', ''), _negated=True)),
+                condition=models.Q(
+                    ('project__isnull', True),
+                    models.Q(('source_url', ''), _negated=True),
+                ),
                 fields=('source_url',),
                 name='unique_shared_document_url',
             ),

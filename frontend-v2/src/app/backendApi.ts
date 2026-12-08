@@ -561,21 +561,21 @@ const injectedRtkApi = api.injectEndpoints({
     >({
       query: (queryArg) => ({ url: `/api/documents/${queryArg.id}/download/` }),
     }),
-    documentsRetryCreate: build.mutation<
-      DocumentsRetryCreateApiResponse,
-      DocumentsRetryCreateApiArg
-    >({
-      query: (queryArg) => ({
-        url: `/api/documents/${queryArg.id}/retry/`,
-        method: "POST",
-      }),
-    }),
     documentsRefreshCreate: build.mutation<
       DocumentsRefreshCreateApiResponse,
       DocumentsRefreshCreateApiArg
     >({
       query: (queryArg) => ({
         url: `/api/documents/${queryArg.id}/refresh/`,
+        method: "POST",
+      }),
+    }),
+    documentsRetryCreate: build.mutation<
+      DocumentsRetryCreateApiResponse,
+      DocumentsRetryCreateApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/api/documents/${queryArg.id}/retry/`,
         method: "POST",
       }),
     }),
@@ -1759,13 +1759,12 @@ export type DocumentsDownloadRetrieveApiResponse =
 export type DocumentsDownloadRetrieveApiArg = {
   id: string;
 };
-export type DocumentsRetryCreateApiResponse = /** status 200  */ DocumentRead;
-export type DocumentsRetryCreateApiArg = {
+export type DocumentsRefreshCreateApiResponse = /** status 200  */ DocumentRead;
+export type DocumentsRefreshCreateApiArg = {
   id: string;
 };
-export type DocumentsRefreshCreateApiResponse =
-  /** status 200  */ DocumentRead;
-export type DocumentsRefreshCreateApiArg = {
+export type DocumentsRetryCreateApiResponse = /** status 200  */ DocumentRead;
+export type DocumentsRetryCreateApiArg = {
   id: string;
 };
 export type DoseListApiResponse = /** status 200  */ DoseRead[];
@@ -3548,6 +3547,8 @@ export type DatasetCsv = {
 export type Document = {
   /** Leave empty for a document shared by all projects. */
   project?: number | null;
+  /** The page this document was fetched from; empty for an upload. */
+  source_url?: string;
 };
 export type StatusEnum = "processing" | "ready" | "failed";
 export type DocumentRead = {
@@ -5014,8 +5015,8 @@ export const {
   useDocumentsRetrieveQuery,
   useDocumentsDestroyMutation,
   useDocumentsDownloadRetrieveQuery,
-  useDocumentsRetryCreateMutation,
   useDocumentsRefreshCreateMutation,
+  useDocumentsRetryCreateMutation,
   useDoseListQuery,
   useDoseCreateMutation,
   useDoseRetrieveQuery,

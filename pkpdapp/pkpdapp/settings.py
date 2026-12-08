@@ -342,10 +342,13 @@ DOCUMENT_UPLOAD_MAX_BYTES = int(
 URL_FETCH_MAX_BYTES = int(os.environ.get("URL_FETCH_MAX_BYTES", 20 * 1024 * 1024))
 URL_FETCH_TIMEOUT = float(os.environ.get("URL_FETCH_TIMEOUT", 20))
 URL_FETCH_ALLOWED_HOSTS = [
-    h.strip() for h in os.environ.get("URL_FETCH_ALLOWED_HOSTS", "").split(",") if h.strip()
+    h.strip()
+    for h in os.environ.get("URL_FETCH_ALLOWED_HOSTS", "").split(",")
+    if h.strip()
 ]
 URL_FETCH_USER_AGENT = os.environ.get(
-    "URL_FETCH_USER_AGENT", "PKPDApp-document-fetcher (+https://github.com/pkpdapp-team/pkpdapp)"
+    "URL_FETCH_USER_AGENT",
+    "PKPDApp-document-fetcher (+https://github.com/pkpdapp-team/pkpdapp)",
 )
 
 
