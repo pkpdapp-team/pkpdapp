@@ -8,6 +8,7 @@ Behavioural tests for ``Project.copy`` that complement the field-by-field
 round trip in test_copy_roundtrip.py: edge-case projects, independence of the
 copy, access handling, atomicity and the API endpoint.
 """
+import os
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -204,6 +205,21 @@ class TestCopyDocuments(TempMediaMixin, TestCase):
         self.assertEqual(new_page.source_url, page.source_url)
         self.assertEqual(new_page.updated_at, page.updated_at)
         self.assertNotEqual(new_page.file.name, page.file.name)
+        with new_page.file.open("rb") as new:
+            self.assertEqual(new.read(), b"<p>hi</p>")
+
+    def test_a_page_named_by_a_url_with_dot_segments_can_be_copied(self):
+        # the name is a URL's host and path: not fit to be used as a file path
+        page = m.Document(
+            filename="example.com/a/../b?x=1",
+            project=self.project,
+            status=m.Document.Status.READY,
+            source_url="https://example.com/a/../b?x=1",
+        )
+        page.file.save("page-12345678.html", ContentFile(b"<p>hi</p>"))
+        new_page = self.project.copy().documents.get(filename=page.filename)
+        self.assertNotIn("..", new_page.file.name)
+        self.assertEqual(os.path.dirname(new_page.file.name), "documents")
         with new_page.file.open("rb") as new:
             self.assertEqual(new.read(), b"<p>hi</p>")
 

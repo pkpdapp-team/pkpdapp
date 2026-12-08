@@ -136,6 +136,25 @@ class UrlDocumentsTestCase(TestCase):
         self.chunk("--urls-file", str(urls))
         self.assertEqual(list(chatbot_documents.load_pages(self.pages_dir)), [NAME])
 
+    def test_urls_whose_names_slugify_alike_keep_their_own_pages(self):
+        bodies = {
+            "https://example.com/a/b": b"<p>first</p>",
+            "https://example.com/a-b": b"<p>second</p>",
+        }
+        self.fetch.side_effect = lambda url, **kw: safe_fetch.FetchResult(
+            url=url, kind="html", body=bodies[url]
+        )
+        self.chunk(
+            "--url", "https://example.com/a/b", "--url", "https://example.com/a-b"
+        )
+        pages = chatbot_documents.load_pages(self.pages_dir)
+        self.assertEqual(len(pages), 2)
+        saved = {
+            page["url"]: (self.pages_dir / page["file"]).read_bytes()
+            for page in pages.values()
+        }
+        self.assertEqual(saved, bodies)
+
     def test_chunk_keeps_pages_fetched_earlier(self):
         self.chunk("--url", URL)
         self.chunk("--url", "https://docs.example.com/other")

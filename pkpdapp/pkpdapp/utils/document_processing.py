@@ -16,6 +16,7 @@ There is no task queue: a thread lives and dies with its gunicorn worker, so a
 document whose worker was restarted stays `processing` until
 `fail_stale_documents` marks it failed, and the user can retry it.
 """
+import hashlib
 import logging
 import tempfile
 import threading
@@ -70,8 +71,13 @@ def fail_stale_documents() -> int:
 
 
 def page_file_name(name: str, extension: str) -> str:
-    """The name a saved page is stored under: its document name, made safe."""
-    return f"{slugify(name)[:100] or 'page'}.{extension}"
+    """The name a saved page is stored under: its document name, made safe.
+
+    Slugifying drops characters, so two names can give the same slug; a hash
+    of the whole name tells them apart.
+    """
+    digest = hashlib.sha256(name.encode()).hexdigest()[:8]
+    return f"{slugify(name)[:80] or 'page'}-{digest}.{extension}"
 
 
 def store_page(document: Document, page: FetchResult) -> None:
@@ -111,8 +117,10 @@ def chunks_of_page(document: Document, page: FetchResult) -> list[dict]:
     return chunk_html(page.body, document.filename)
 
 
-def _fetch_failed(document_id: int, had_content: bool, error: FetchError) -> None:
-    message = str(error)
+def _fail(document_id: int, had_content: bool, error: Exception) -> None:
+    """Record a failure. A refresh (the document had content) keeps what it had,
+    which is still searchable, and says why in `error`."""
+    message = str(error) or type(error).__name__
     if had_content:
         # a refresh: what the document had is still searchable
         Document.objects.filter(pk=document_id).update(
@@ -139,7 +147,7 @@ def process_document(document_id: int) -> None:
             try:
                 page = fetch_url(document.source_url, kinds=("html", "pdf"))
             except FetchError as error:
-                _fetch_failed(document_id, had_content, error)
+                _fail(document_id, had_content, error)
                 return
             if had_content and same_as_stored(document, page):
                 # nothing changed, so the chunks are still right
@@ -159,7 +167,7 @@ def process_document(document_id: int) -> None:
             store_page(document, page)
     except Exception as error:
         logger.exception(f"could not process document {document_id}")
-        chatbot_documents.record_failure(document_id=document_id, error=error)
+        _fail(document_id, had_content, error)
         return
     updated = Document.objects.filter(pk=document_id).update(
         status=Document.Status.READY,

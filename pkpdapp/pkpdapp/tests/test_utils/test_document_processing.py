@@ -290,6 +290,27 @@ class ProcessUrlDocumentTestCase(TestCase):
         files = storage.listdir("documents")[1] if storage.exists("documents") else []
         self.assertEqual(files, [])
 
+    def test_a_refresh_that_fails_after_fetching_keeps_what_the_document_had(self):
+        self.give_content()
+        self.add.side_effect = RuntimeError("embedding service down")
+        document_processing.process_document(self.document.id)
+        document = self.reload()
+        self.assertEqual(document.status, Document.Status.READY)
+        self.assertEqual(document.chunk_count, 4)
+        self.assertIn("Could not refresh: embedding service down", document.error)
+        self.assertEqual(document.file.read(), b"<p>old</p>")
+        self.delete.assert_not_called()
+
+    def test_names_that_slugify_alike_get_different_file_names(self):
+        names = ["example.com/a/b", "example.com/a-b", "example.com/a/b?x=1"]
+        files = {document_processing.page_file_name(n, "html") for n in names}
+        self.assertEqual(len(files), 3)
+        long = "example.com/" + "a" * 200
+        self.assertNotEqual(
+            document_processing.page_file_name(long + "1", "html"),
+            document_processing.page_file_name(long + "2", "html"),
+        )
+
     def test_mark_processing_for_a_refresh_keeps_the_chunk_count(self):
         self.give_content(count=4)
         document_processing.mark_processing(self.reload(), refresh=True)

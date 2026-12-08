@@ -5,6 +5,7 @@
 #
 
 import logging
+import os
 
 from django.core.files.base import ContentFile
 from django.db import models
@@ -119,7 +120,11 @@ class Document(models.Model):
                 # already missing from the original; do not fail the whole copy
                 logger.warning(f"the file of document {self.id} is missing")
             else:
-                new_document.file.save(self.filename, ContentFile(content), save=False)
+                # the stored name, not `filename`: a page is named by its URL,
+                # which is not fit to be a path
+                new_document.file.save(
+                    os.path.basename(self.file.name), ContentFile(content), save=False
+                )
         try:
             new_document.save()
         except Exception:

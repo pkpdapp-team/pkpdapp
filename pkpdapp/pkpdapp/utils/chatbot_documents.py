@@ -516,17 +516,44 @@ def add_project_document(
         }
         for chunk in chunks
     ]
-    # a retry or a re-upload must not leave stale chunks behind
-    delete_project_document(document_id=document.id)
-    _store(
-        client=client,
-        qdrant=qdrant,
-        collection=PROJECT_COLLECTION,
-        chunks=tagged,
-        create_collection=lambda size: _ensure_project_collection(qdrant, size),
-        point_id_fn=project_point_id,
-    )
-    return len(tagged)
+    # Everything is embedded before anything stored is touched, so a failure
+    # (e.g. the embedding service) leaves what the document had. The chunks'
+    # ids are stable, so storing them replaces the old ones; only the ones
+    # the new version no longer has are removed afterwards.
+    vectors = []
+    for start in range(0, len(tagged), EMBEDDING_BATCH_SIZE):
+        batch = tagged[start : start + EMBEDDING_BATCH_SIZE]
+        vectors += embed(client, [chunk["text"] for chunk in batch])
+    _ensure_project_collection(qdrant, len(vectors[0]))
+    points = [
+        models.PointStruct(
+            id=project_point_id(chunk=chunk),
+            vector=vector,
+            payload={**chunk, "hash": content_hash(chunk=chunk)},
+        )
+        for chunk, vector in zip(tagged, vectors)
+    ]
+    for start in range(0, len(points), EMBEDDING_BATCH_SIZE):
+        qdrant.upsert(
+            PROJECT_COLLECTION, points=points[start : start + EMBEDDING_BATCH_SIZE]
+        )
+    keep = {point.id for point in points}
+    stale = [
+        point.id
+        for point in _scroll_all(
+            qdrant,
+            PROJECT_COLLECTION,
+            scroll_filter=_project_filter("document_id", document.id),
+            with_payload=False,
+        )
+        if point.id not in keep
+    ]
+    if stale:
+        qdrant.delete(
+            PROJECT_COLLECTION, points_selector=models.PointIdsList(points=stale)
+        )
+    logger.info(f"{len(points)} chunks of document {document.id} stored")
+    return len(points)
 
 
 def copy_project_document(old_document_id: int, new_document: Document) -> int:
