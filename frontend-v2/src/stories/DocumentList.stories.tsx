@@ -104,7 +104,10 @@ export const AddWebPage: Story = {
     expect(
       await canvas.findByRole("link", { name: "docs.example.com/guide/intro" }),
     ).toHaveAttribute("href", "https://docs.example.com/guide/intro");
-    await userEvent.click(canvas.getByRole("button", { name: "Add web page" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Add document" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Add web page" }),
+    );
     const dialog = await screen.findByRole("dialog");
     const add = within(dialog).getByRole("button", { name: "Add" });
     expect(add).toBeDisabled();

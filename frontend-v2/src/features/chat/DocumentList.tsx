@@ -19,8 +19,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
-import LinkIcon from "@mui/icons-material/Link";
+import NoteAddOutlinedIcon from "@mui/icons-material/NoteAddOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ConfirmationDialog from "../../components/ConfirmationDialog";
@@ -77,6 +76,9 @@ const DocumentList: FC<DocumentListProps> = ({
   const [urlDialogOpen, setUrlDialogOpen] = useState(false);
   const [url, setUrl] = useState("");
 
+  const [addMenuAnchorEl, setAddMenuAnchorEl] = useState<HTMLElement | null>(
+    null,
+  );
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [menuDocumentId, setMenuDocumentId] = useState<number | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -173,21 +175,13 @@ const DocumentList: FC<DocumentListProps> = ({
           </Typography>
           <IconButton
             size="small"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={(e) => setAddMenuAnchorEl(e.currentTarget)}
             aria-label="Add document"
+            aria-haspopup="menu"
             color="primary"
             disabled={projectId === null || isUploading}
           >
-            <UploadFileOutlinedIcon sx={{ fontSize: 18 }} />
-          </IconButton>
-          <IconButton
-            size="small"
-            onClick={() => setUrlDialogOpen(true)}
-            aria-label="Add web page"
-            color="primary"
-            disabled={projectId === null || isUploading}
-          >
-            <LinkIcon sx={{ fontSize: 18 }} />
+            <NoteAddOutlinedIcon sx={{ fontSize: 18 }} />
           </IconButton>
           <input
             ref={fileInputRef}
@@ -311,7 +305,7 @@ const DocumentList: FC<DocumentListProps> = ({
                               ? "error.main"
                               : doc.error
                                 ? "warning.main"
-                              : "text.secondary",
+                                : "text.secondary",
                         }}
                       >
                         {statusText(doc)}
@@ -346,6 +340,29 @@ const DocumentList: FC<DocumentListProps> = ({
           </List>
         )}
       </Box>
+
+      <Menu
+        anchorEl={addMenuAnchorEl}
+        open={Boolean(addMenuAnchorEl)}
+        onClose={() => setAddMenuAnchorEl(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            setAddMenuAnchorEl(null);
+            fileInputRef.current?.click();
+          }}
+        >
+          Add PDF file
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setAddMenuAnchorEl(null);
+            setUrlDialogOpen(true);
+          }}
+        >
+          Add web page
+        </MenuItem>
+      </Menu>
 
       <Menu
         anchorEl={menuAnchorEl}
