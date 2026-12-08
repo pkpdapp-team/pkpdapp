@@ -9,9 +9,8 @@ from django.conf import settings
 from rest_framework import serializers
 
 from pkpdapp.models import Document, ProjectAccess
-from pkpdapp.utils.safe_fetch import FetchError, check_url, url_filename
+from pkpdapp.utils.safe_fetch import FetchError, check_url, file_is_pdf, url_filename
 
-PDF_MAGIC = b"%PDF-"
 # The file is stored as documents/<name>, in a column of its own length, and
 # a clash makes storage add a suffix of 8 characters.
 _STORED_PATH = Document._meta.get_field("file").max_length - len("documents/") - 8
@@ -91,9 +90,7 @@ class DocumentSerializer(serializers.ModelSerializer):
         if file.size > settings.DOCUMENT_UPLOAD_MAX_BYTES:
             limit = settings.DOCUMENT_UPLOAD_MAX_BYTES // (1024 * 1024)
             raise serializers.ValidationError(f"The file is larger than {limit} MB.")
-        header = file.read(len(PDF_MAGIC))
-        file.seek(0)
-        if header != PDF_MAGIC:
+        if not file_is_pdf(file):
             raise serializers.ValidationError("The file is not a PDF.")
         return file
 

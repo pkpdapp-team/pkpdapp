@@ -87,10 +87,6 @@ class Document(models.Model):
             ),
         ]
 
-    @property
-    def is_url(self) -> bool:
-        return bool(self.source_url)
-
     def __str__(self):
         return self.filename
 

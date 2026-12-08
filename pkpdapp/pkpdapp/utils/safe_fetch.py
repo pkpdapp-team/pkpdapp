@@ -54,6 +54,18 @@ _CONTENT_TYPES = {
 }
 
 
+def is_pdf(head: bytes) -> bool:
+    """Whether content that starts with `head` is a PDF."""
+    return head.startswith(PDF_MAGIC)
+
+
+def file_is_pdf(file) -> bool:
+    """Whether an open binary file is a PDF; it is left at the start."""
+    head = file.read(len(PDF_MAGIC))
+    file.seek(0)
+    return is_pdf(head)
+
+
 class FetchError(Exception):
     """A URL that was refused or could not be fetched; the message is for the
     user."""
@@ -173,7 +185,6 @@ class _SafeAdapter(HTTPAdapter):
 def _session() -> requests.Session:
     session = requests.Session()
     session.trust_env = False  # no proxies, netrc or environment settings
-    session.proxies = {}
     adapter = _SafeAdapter(max_retries=0)
     session.mount("http://", adapter)
     session.mount("https://", adapter)
@@ -248,11 +259,11 @@ def _kind_of(content_type: str, head: bytes) -> str | None:
     media = content_type.split(";")[0].strip().lower()
     if media in _CONTENT_TYPES:
         kind = _CONTENT_TYPES[media]
-        if kind == "pdf" and not head.startswith(PDF_MAGIC):
+        if kind == "pdf" and not is_pdf(head):
             return None
         return kind
     if media in ("", "application/octet-stream", "binary/octet-stream"):
-        if head.startswith(PDF_MAGIC):
+        if is_pdf(head):
             return "pdf"
         if head.lstrip()[:1] == b"<" and b"\x00" not in head[:512]:
             return "html"
@@ -340,13 +351,9 @@ def _fetch(
                 raise FetchError("The site redirected without saying where.")
             url = urljoin(url, location)
             continue
-        if response.status_code >= 400:
-            raise FetchError(
-                f"The site answered with an error ({response.status_code})."
-            )
         if response.status_code != 200:
             raise FetchError(
-                f"The site answered unexpectedly ({response.status_code})."
+                f"The site answered with an error ({response.status_code})."
             )
         content_type = response.headers.get("Content-Type", "")
         kind = _kind_of(content_type, body[:1024])
@@ -402,6 +409,6 @@ def fetch_url(
     try:
         if respect_robots and not robots_allows(session, url, timeout, deadline):
             raise FetchError("The site's robots.txt does not allow fetching this page.")
-        return _fetch(session, url, max_bytes, timeout, deadline, tuple(kinds))
+        return _fetch(session, url, max_bytes, timeout, deadline, kinds)
     finally:
         session.close()

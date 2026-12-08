@@ -69,11 +69,16 @@ def fail_stale_documents() -> int:
     return fail_processing_documents(started_before=timezone.now() - STALE_AFTER)
 
 
+def page_file_name(name: str, extension: str) -> str:
+    """The name a saved page is stored under: its document name, made safe."""
+    return f"{slugify(name)[:100] or 'page'}.{extension}"
+
+
 def store_page(document: Document, page: FetchResult) -> None:
     """Save the fetched page as the document's file, replacing the old one."""
     old_name = document.file.name
     extension = "html" if page.kind == "html" else "pdf"
-    name = f"documents/{slugify(document.filename)[:100] or 'page'}.{extension}"
+    name = f"documents/{page_file_name(document.filename, extension)}"
     storage = document.file.storage
     new_name = storage.save(name, ContentFile(page.body))
     updated = Document.objects.filter(pk=document.pk).update(file=new_name)
@@ -89,6 +94,8 @@ def store_page(document: Document, page: FetchResult) -> None:
 
 def same_as_stored(document: Document, page: FetchResult) -> bool:
     try:
+        if document.file.size != len(page.body):
+            return False
         with document.file.open("rb") as stored:
             return stored.read() == page.body
     except (OSError, ValueError):

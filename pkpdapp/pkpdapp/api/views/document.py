@@ -19,9 +19,10 @@ from rest_framework.response import Response
 
 from pkpdapp.models import Document
 from pkpdapp.api.serializers import DocumentSerializer
-from pkpdapp.api.serializers.document import PDF_MAGIC, can_edit_project
+from pkpdapp.api.serializers.document import can_edit_project
 from pkpdapp.api.views.filters import ProjectFilter
 from pkpdapp.utils.chatbot_documents import document_search_enabled
+from pkpdapp.utils.safe_fetch import file_is_pdf
 from pkpdapp.utils.document_processing import (
     fail_stale_documents,
     mark_processing,
@@ -160,9 +161,7 @@ class DocumentViewSet(
             file = document.file.open("rb")
         except (FileNotFoundError, ValueError):  # no file, or none stored
             raise Http404("document file not found")
-        is_pdf = file.read(len(PDF_MAGIC)) == PDF_MAGIC
-        file.seek(0)
-        if is_pdf:
+        if file_is_pdf(file):
             return FileResponse(
                 file, content_type="application/pdf", filename=document.filename
             )

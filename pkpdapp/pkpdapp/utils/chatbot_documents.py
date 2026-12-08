@@ -46,8 +46,6 @@ class DocumentsError(Exception):
 def check_pdfs(chunks: list[dict], pdf_dir: Path) -> dict[str, Path]:
     """Find the PDF for every file name in the chunks, or raise DocumentsError."""
     names = sorted({c["filename"] for c in chunks})
-    if not names:
-        return {}  # e.g. only web pages
     if not pdf_dir.is_dir():
         raise DocumentsError(f"{pdf_dir} is not a directory")
     unsafe = [name for name in names if Path(name).name != name]

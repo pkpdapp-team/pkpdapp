@@ -10,7 +10,6 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
-from django.utils.text import slugify
 
 from pkpdapp.models import Document
 from pkpdapp.utils import (
@@ -280,7 +279,7 @@ class Command(BaseCommand):
                 failed.append(url)
                 continue
             name = safe_fetch.url_filename(url, FILENAME_MAX_LENGTH)
-            file_name = f"{slugify(name)[:100] or 'page'}.html"
+            file_name = document_processing.page_file_name(name, "html")
             pages_dir.mkdir(parents=True, exist_ok=True)
             (pages_dir / file_name).write_bytes(result.body)
             pages[name] = {"url": url, "file": file_name}
@@ -362,7 +361,10 @@ class Command(BaseCommand):
             chunks = [json.loads(line) for line in chunks_file if line.strip()]
         page_paths = chatbot_documents.check_pages(chunks, pages)
         pdf_chunks = [c for c in chunks if c["filename"] not in page_paths]
-        pdf_paths = chatbot_documents.check_pdfs(pdf_chunks, pdfs)
+        # a pages-only ingest needs no PDF folder
+        pdf_paths = (
+            chatbot_documents.check_pdfs(pdf_chunks, pdfs) if pdf_chunks else {}
+        )
         # first, so that every citation the new chunks can make has a link
         chatbot_documents.store_pdfs(pdf_paths)
         urls = {

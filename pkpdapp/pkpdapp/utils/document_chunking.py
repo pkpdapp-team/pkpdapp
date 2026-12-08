@@ -9,10 +9,12 @@ Used by the upload of project documents and by `manage.py documents chunk`, so
 both make the same chunks. docling is imported inside the functions, because
 it is slow to import.
 """
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
-PDF_MAGIC = b"%PDF-"
+from pkpdapp.utils.safe_fetch import is_pdf
+
 TOKENIZER = "cl100k_base"  # the tokenizer of openai's embedding models
 MAX_TOKENS = 1000
 
@@ -107,19 +109,26 @@ def chunk_pdf(path: Path, filename: str) -> list[dict]:
     return chunk_document(make_chunker(), result.document, filename=filename)
 
 
+@lru_cache(maxsize=1)
+def _html_converter():
+    """The converter is slow to build, so it is built once."""
+    from docling.datamodel.base_models import InputFormat
+    from docling.document_converter import DocumentConverter
+
+    return DocumentConverter(allowed_formats=[InputFormat.HTML])
+
+
 def chunk_html(html: bytes, filename: str) -> list[dict]:
     """Convert and chunk a web page, saved as HTML.
 
     `filename` is what the chunks refer to the page by. A page has no pages, so
     the chunks' `pages` are empty.
     """
-    from docling.datamodel.base_models import DocumentStream, InputFormat
-    from docling.document_converter import DocumentConverter
+    from docling.datamodel.base_models import DocumentStream
 
-    converter = DocumentConverter(allowed_formats=[InputFormat.HTML])
     # a stream, so the name that is stored for the file does not matter
     stream = DocumentStream(name="page.html", stream=BytesIO(html))
-    result = converter.convert(stream)
+    result = _html_converter().convert(stream)
     return chunk_document(
         make_chunker(), result.document, filename=filename, name=filename
     )
@@ -127,8 +136,7 @@ def chunk_html(html: bytes, filename: str) -> list[dict]:
 
 def chunk_file(path: Path, filename: str) -> list[dict]:
     """Chunk a stored document: a PDF, or a web page saved as HTML."""
-    with path.open("rb") as file:
-        is_pdf = file.read(len(PDF_MAGIC)) == PDF_MAGIC
-    if is_pdf:
+    data = path.read_bytes()
+    if is_pdf(data):
         return chunk_pdf(path, filename)
-    return chunk_html(path.read_bytes(), filename)
+    return chunk_html(data, filename)
