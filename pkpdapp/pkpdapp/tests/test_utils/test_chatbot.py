@@ -4,6 +4,7 @@
 # copyright notice and full license details.
 #
 import pkpdapp.tests  # noqa: F401
+import datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -460,6 +461,33 @@ class ChatbotUtilsTestCase(TestCase):
             )
         self.assertIn(
             f"[a.pdf, pp. 3–4](/api/documents/{document.id}/download/#page=3)", result
+        )
+
+    def test_search_tool_links_a_web_page_to_its_own_address(self):
+        Document.objects.create(
+            filename="docs.example.com/guide",
+            file="documents/guide.html",
+            source_url="https://docs.example.com/guide",
+            updated_at=datetime.datetime(2026, 12, 3, tzinfo=datetime.timezone.utc),
+        )
+        hit = {
+            "filename": "docs.example.com/guide",
+            "pages": [],
+            "headings": ["Binding"],
+            "raw_text": "TMDD binding",
+            "score": 0.6,
+        }
+        with (
+            mock.patch.object(chatbot, "get_client"),
+            mock.patch.object(chatbot, "search", return_value=[hit]),
+        ):
+            result = chatbot._execute_tool(
+                name="search_documents", arguments={"query": "TMDD"}
+            )
+        self.assertIn(
+            "[docs.example.com/guide](https://docs.example.com/guide) "
+            "(fetched 3 Dec 2026) (Binding)",
+            result,
         )
 
     def test_search_tool_searches_the_conversations_project(self):

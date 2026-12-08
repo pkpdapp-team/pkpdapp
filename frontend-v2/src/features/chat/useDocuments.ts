@@ -3,6 +3,7 @@ import {
   useDocumentsCreateMutation,
   useDocumentsDestroyMutation,
   useDocumentsListQuery,
+  useDocumentsRefreshCreateMutation,
   useDocumentsRetryCreateMutation,
 } from "../../app/backendApi";
 
@@ -24,6 +25,7 @@ export function useDocuments(projectId: number | null) {
     useDocumentsCreateMutation();
   const [destroy] = useDocumentsDestroyMutation();
   const [retry] = useDocumentsRetryCreateMutation();
+  const [refresh] = useDocumentsRefreshCreateMutation();
 
   // The API takes multipart/form-data; the generated type describes `file`
   // as a string, so build a FormData and cast.
@@ -34,12 +36,22 @@ export function useDocuments(projectId: number | null) {
     return createDocument({ document: body as unknown as DocumentWrite });
   };
 
+  // A web page is added by its URL; the server fetches it in the background.
+  const addUrl = (url: string) => {
+    const body = new FormData();
+    body.append("source_url", url);
+    body.append("project", String(projectId));
+    return createDocument({ document: body as unknown as DocumentWrite });
+  };
+
   return {
     documents,
     upload,
+    addUrl,
     isUploading,
     destroy: (id: number) => destroy({ id: String(id) }),
     retry: (id: number) => retry({ id: String(id) }),
+    refresh: (id: number) => refresh({ id: String(id) }),
     isLoading: list.isLoading,
   };
 }

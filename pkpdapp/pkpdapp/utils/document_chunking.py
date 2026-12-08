@@ -3,14 +3,16 @@
 # is released under the BSD 3-clause license. See accompanying LICENSE.md for
 # copyright notice and full license details.
 #
-"""Turn a PDF into the chunks the chatbot's document search embeds.
+"""Turn a PDF or a web page into the chunks the chatbot's document search embeds.
 
 Used by the upload of project documents and by `manage.py documents chunk`, so
 both make the same chunks. docling is imported inside the functions, because
 it is slow to import.
 """
+from io import BytesIO
 from pathlib import Path
 
+PDF_MAGIC = b"%PDF-"
 TOKENIZER = "cl100k_base"  # the tokenizer of openai's embedding models
 MAX_TOKENS = 1000
 
@@ -66,15 +68,18 @@ def make_chunker():
     return HybridChunker(tokenizer=tokenizer)
 
 
-def chunk_document(chunker, doc, filename: str | None = None) -> list[dict]:
+def chunk_document(
+    chunker, doc, filename: str | None = None, name: str | None = None
+) -> list[dict]:
     """The chunks of a docling document.
 
     `filename` is what the chunks refer to the document by; by default the
-    name docling recorded when it converted the file.
+    name docling recorded when it converted the file. What gets embedded starts
+    with the document's `name`, by default the file name without extension.
     """
     filename = filename or doc.origin.filename
-    # what gets embedded starts with the document's name, without extension
-    name = Path(filename).stem if filename else doc.name
+    if name is None:
+        name = Path(filename).stem if filename else doc.name
     chunks = []
     for index, chunk in enumerate(chunker.chunk(dl_doc=doc)):
         pages = {prov.page_no for item in chunk.meta.doc_items for prov in item.prov}
@@ -100,3 +105,30 @@ def chunk_pdf(path: Path, filename: str) -> list[dict]:
     """
     result = make_converter().convert(path)
     return chunk_document(make_chunker(), result.document, filename=filename)
+
+
+def chunk_html(html: bytes, filename: str) -> list[dict]:
+    """Convert and chunk a web page, saved as HTML.
+
+    `filename` is what the chunks refer to the page by. A page has no pages, so
+    the chunks' `pages` are empty.
+    """
+    from docling.datamodel.base_models import DocumentStream, InputFormat
+    from docling.document_converter import DocumentConverter
+
+    converter = DocumentConverter(allowed_formats=[InputFormat.HTML])
+    # a stream, so the name that is stored for the file does not matter
+    stream = DocumentStream(name="page.html", stream=BytesIO(html))
+    result = converter.convert(stream)
+    return chunk_document(
+        make_chunker(), result.document, filename=filename, name=filename
+    )
+
+
+def chunk_file(path: Path, filename: str) -> list[dict]:
+    """Chunk a stored document: a PDF, or a web page saved as HTML."""
+    with path.open("rb") as file:
+        is_pdf = file.read(len(PDF_MAGIC)) == PDF_MAGIC
+    if is_pdf:
+        return chunk_pdf(path, filename)
+    return chunk_html(path.read_bytes(), filename)

@@ -570,6 +570,15 @@ const injectedRtkApi = api.injectEndpoints({
         method: "POST",
       }),
     }),
+    documentsRefreshCreate: build.mutation<
+      DocumentsRefreshCreateApiResponse,
+      DocumentsRefreshCreateApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/api/documents/${queryArg.id}/refresh/`,
+        method: "POST",
+      }),
+    }),
     doseList: build.query<DoseListApiResponse, DoseListApiArg>({
       query: () => ({ url: `/api/dose/` }),
     }),
@@ -1752,6 +1761,11 @@ export type DocumentsDownloadRetrieveApiArg = {
 };
 export type DocumentsRetryCreateApiResponse = /** status 200  */ DocumentRead;
 export type DocumentsRetryCreateApiArg = {
+  id: string;
+};
+export type DocumentsRefreshCreateApiResponse =
+  /** status 200  */ DocumentRead;
+export type DocumentsRefreshCreateApiArg = {
   id: string;
 };
 export type DoseListApiResponse = /** status 200  */ DoseRead[];
@@ -3546,11 +3560,18 @@ export type DocumentRead = {
   status: StatusEnum;
   error: string;
   chunk_count: number | null;
+  /** The page this document was fetched from; empty for an upload. */
+  source_url?: string;
+  /** When a PDF was last chunked, or a page last fetched. */
+  updated_at: string | null;
 };
 export type DocumentWrite = {
   /** Leave empty for a document shared by all projects. */
   project?: number | null;
-  file: string;
+  /** The PDF, or for a document with a source URL, the page's HTML. */
+  file?: string;
+  /** The page this document was fetched from; empty for an upload. */
+  source_url?: string;
 };
 export type PatchedDose = {
   /** starting time point of dose, see protocol for units */
@@ -4994,6 +5015,7 @@ export const {
   useDocumentsDestroyMutation,
   useDocumentsDownloadRetrieveQuery,
   useDocumentsRetryCreateMutation,
+  useDocumentsRefreshCreateMutation,
   useDoseListQuery,
   useDoseCreateMutation,
   useDoseRetrieveQuery,

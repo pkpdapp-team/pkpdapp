@@ -12,6 +12,7 @@ from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
+from django.utils import timezone
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -189,6 +190,22 @@ class TestCopyDocuments(TempMediaMixin, TestCase):
             list(new_project.documents.values_list("filename", flat=True)),
             ["ready.pdf"],
         )
+
+    def test_a_web_page_is_copied_with_its_url_and_date(self):
+        page = m.Document(
+            filename="docs.example.com/guide",
+            project=self.project,
+            status=m.Document.Status.READY,
+            source_url="https://docs.example.com/guide",
+            updated_at=timezone.now(),
+        )
+        page.file.save("guide.html", ContentFile(b"<p>hi</p>"))
+        new_page = self.project.copy().documents.get(filename=page.filename)
+        self.assertEqual(new_page.source_url, page.source_url)
+        self.assertEqual(new_page.updated_at, page.updated_at)
+        self.assertNotEqual(new_page.file.name, page.file.name)
+        with new_page.file.open("rb") as new:
+            self.assertEqual(new.read(), b"<p>hi</p>")
 
     def test_the_copy_has_a_file_of_its_own(self):
         new_document = self.project.copy().documents.get()
