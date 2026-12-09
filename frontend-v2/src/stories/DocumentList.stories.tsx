@@ -8,6 +8,8 @@ import { documentHandlers, documents } from "./document.mock";
 const onBack = fn();
 const deleteSpy = fn();
 const uploadSpy = fn();
+const addUrlSpy = fn();
+const refreshSpy = fn();
 
 const meta: Meta<typeof DocumentList> = {
   title: "Chatbot/DocumentList",
@@ -24,10 +26,22 @@ const meta: Meta<typeof DocumentList> = {
           }),
           http.post("/api/documents/", async ({ request }) => {
             const form = await request.formData();
-            uploadSpy((form.get("file") as File).name, form.get("project"));
+            const file = form.get("file") as File | null;
+            if (file) {
+              uploadSpy(file.name, form.get("project"));
+            } else {
+              addUrlSpy(form.get("source_url"), form.get("project"));
+            }
             return HttpResponse.json(
               { ...documents[0], id: 3, filename: "new.pdf" },
               { status: 201 },
+            );
+          }),
+          http.post("/api/documents/:id/refresh/", async ({ params }) => {
+            refreshSpy(params.id);
+            return HttpResponse.json(
+              { ...documents[2], status: "processing" },
+              { status: 200 },
             );
           }),
         ],
@@ -38,6 +52,8 @@ const meta: Meta<typeof DocumentList> = {
     onBack.mockClear();
     deleteSpy.mockClear();
     uploadSpy.mockClear();
+    addUrlSpy.mockClear();
+    refreshSpy.mockClear();
   },
 };
 export default meta;
@@ -49,7 +65,7 @@ export const Default: Story = {
     const canvas = within(canvasElement);
     expect(canvas.getByText("Project: model parameters")).toBeInTheDocument();
     expect(await canvas.findByText("pk-guidelines.pdf")).toBeInTheDocument();
-    expect(canvas.getByText("Ready")).toBeInTheDocument();
+    expect(canvas.getAllByText("Ready")).toHaveLength(2);
     expect(canvas.queryByText(/chunks/)).not.toBeInTheDocument();
     expect(
       canvas.getByRole("link", { name: "pk-guidelines.pdf" }),
@@ -78,6 +94,55 @@ export const Upload: Story = {
     await waitFor(() =>
       expect(uploadSpy).toHaveBeenCalledWith("new.pdf", "57"),
     );
+  },
+};
+
+export const AddWebPage: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    // a web page links to its own address, not to a download
+    expect(
+      await canvas.findByRole("link", { name: "docs.example.com/guide/intro" }),
+    ).toHaveAttribute("href", "https://docs.example.com/guide/intro");
+    await userEvent.click(canvas.getByRole("button", { name: "Add document" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Add web page" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const add = within(dialog).getByRole("button", { name: "Add" });
+    expect(add).toBeDisabled();
+    await userEvent.type(
+      within(dialog).getByLabelText("Web page address"),
+      "https://example.com/page",
+    );
+    await userEvent.click(add);
+    await waitFor(() =>
+      expect(addUrlSpy).toHaveBeenCalledWith("https://example.com/page", "57"),
+    );
+  },
+};
+
+export const RefreshWebPage: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByText("docs.example.com/guide/intro");
+    // only a web page can be refreshed
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Options for pk-guidelines.pdf" }),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "Refresh page" }),
+    ).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      canvas.getByRole("button", {
+        name: "Options for docs.example.com/guide/intro",
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Refresh page" }),
+    );
+    await waitFor(() => expect(refreshSpy).toHaveBeenCalledWith("4"));
   },
 };
 

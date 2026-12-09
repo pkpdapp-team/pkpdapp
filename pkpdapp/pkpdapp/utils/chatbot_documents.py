@@ -5,6 +5,7 @@
 #
 import filecmp
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -14,6 +15,7 @@ from typing import Callable
 
 from django.conf import settings
 from django.core.files import File
+from django.utils import timezone
 from portkey_ai import Portkey
 from qdrant_client import QdrantClient, models
 
@@ -43,9 +45,9 @@ class DocumentsError(Exception):
 
 def check_pdfs(chunks: list[dict], pdf_dir: Path) -> dict[str, Path]:
     """Find the PDF for every file name in the chunks, or raise DocumentsError."""
+    names = sorted({c["filename"] for c in chunks})
     if not pdf_dir.is_dir():
         raise DocumentsError(f"{pdf_dir} is not a directory")
-    names = sorted({c["filename"] for c in chunks})
     unsafe = [name for name in names if Path(name).name != name]
     if unsafe:
         raise DocumentsError(f"file names must not contain a path: {', '.join(unsafe)}")
@@ -56,6 +58,42 @@ def check_pdfs(chunks: list[dict], pdf_dir: Path) -> dict[str, Path]:
     return paths
 
 
+PAGES_MANIFEST = "pages.json"
+
+
+def load_pages(pages_dir: Path) -> dict[str, dict]:
+    """The saved web pages of a folder: document name -> {"url", "file"}.
+
+    Made by `manage.py documents chunk --url`; a folder with no pages has no
+    manifest.
+    """
+    manifest = pages_dir / PAGES_MANIFEST
+    if not manifest.is_file():
+        return {}
+    return json.loads(manifest.read_text())
+
+
+def save_pages(pages_dir: Path, pages: dict[str, dict]) -> None:
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    manifest = pages_dir / PAGES_MANIFEST
+    # write then rename, so a half-written file never replaces a good one
+    tmp = manifest.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(pages, indent=2, sort_keys=True))
+    tmp.rename(manifest)
+
+
+def check_pages(chunks: list[dict], pages_dir: Path) -> dict[str, Path]:
+    """The saved page for every document name in the chunks that is a page
+    (named in the folder's manifest), or raise DocumentsError."""
+    pages = load_pages(pages_dir)
+    names = sorted({c["filename"] for c in chunks} & set(pages))
+    paths = {name: pages_dir / pages[name]["file"] for name in names}
+    missing = [name for name, path in paths.items() if not path.is_file()]
+    if missing:
+        raise DocumentsError(f"no saved page in {pages_dir} for: {', '.join(missing)}")
+    return paths
+
+
 def _same_file(document: Document, path: Path) -> bool:
     try:
         return filecmp.cmp(document.file.path, path, shallow=False)
@@ -63,22 +101,31 @@ def _same_file(document: Document, path: Path) -> bool:
         return False
 
 
-def store_pdfs(paths: dict[str, Path]) -> None:
-    """Copy PDFs into MEDIA_ROOT as shared Documents, replacing changed ones.
+def store_pdfs(paths: dict[str, Path], urls: dict[str, str] | None = None) -> None:
+    """Copy PDFs (or saved web pages) into MEDIA_ROOT as shared Documents,
+    replacing changed ones. `urls` gives the source URL of the pages.
 
     The new file is saved before the old one is removed, and a Document is only
     created once its file is stored, so a failure never leaves a Document
     without a file.
     """
+    urls = urls or {}
     for name, path in paths.items():
         document = Document.objects.filter(project=None, filename=name).first()
         if document is None:
             document = Document(project=None, filename=name)
-        elif document.file and _same_file(document, path):
+        elif (
+            document.file
+            and _same_file(document, path)
+            and document.source_url == urls.get(name, "")
+        ):
             continue
         old_name = document.file.name
+        document.source_url = urls.get(name, "")
+        document.updated_at = timezone.now()
         with path.open("rb") as pdf:
-            document.file.save(name, File(pdf), save=True)
+            # the file's own name: a page's document name is not fit for one
+            document.file.save(path.name, File(pdf), save=True)
         if old_name and old_name != document.file.name:
             document.file.storage.delete(old_name)
 
@@ -469,17 +516,44 @@ def add_project_document(
         }
         for chunk in chunks
     ]
-    # a retry or a re-upload must not leave stale chunks behind
-    delete_project_document(document_id=document.id)
-    _store(
-        client=client,
-        qdrant=qdrant,
-        collection=PROJECT_COLLECTION,
-        chunks=tagged,
-        create_collection=lambda size: _ensure_project_collection(qdrant, size),
-        point_id_fn=project_point_id,
-    )
-    return len(tagged)
+    # Everything is embedded before anything stored is touched, so a failure
+    # (e.g. the embedding service) leaves what the document had. The chunks'
+    # ids are stable, so storing them replaces the old ones; only the ones
+    # the new version no longer has are removed afterwards.
+    vectors = []
+    for start in range(0, len(tagged), EMBEDDING_BATCH_SIZE):
+        batch = tagged[start : start + EMBEDDING_BATCH_SIZE]
+        vectors += embed(client, [chunk["text"] for chunk in batch])
+    _ensure_project_collection(qdrant, len(vectors[0]))
+    points = [
+        models.PointStruct(
+            id=project_point_id(chunk=chunk),
+            vector=vector,
+            payload={**chunk, "hash": content_hash(chunk=chunk)},
+        )
+        for chunk, vector in zip(tagged, vectors)
+    ]
+    for start in range(0, len(points), EMBEDDING_BATCH_SIZE):
+        qdrant.upsert(
+            PROJECT_COLLECTION, points=points[start : start + EMBEDDING_BATCH_SIZE]
+        )
+    keep = {point.id for point in points}
+    stale = [
+        point.id
+        for point in _scroll_all(
+            qdrant,
+            PROJECT_COLLECTION,
+            scroll_filter=_project_filter("document_id", document.id),
+            with_payload=False,
+        )
+        if point.id not in keep
+    ]
+    if stale:
+        qdrant.delete(
+            PROJECT_COLLECTION, points_selector=models.PointIdsList(points=stale)
+        )
+    logger.info(f"{len(points)} chunks of document {document.id} stored")
+    return len(points)
 
 
 def copy_project_document(old_document_id: int, new_document: Document) -> int:
@@ -602,9 +676,15 @@ def rebuild_project_documents(client: Portkey) -> dict:
                 stored.get(document.id, []), key=lambda chunk: chunk["chunk_index"]
             )
             if not chunks:
-                from pkpdapp.utils.document_chunking import chunk_pdf
+                from pkpdapp.utils import document_chunking
 
-                chunks = chunk_pdf(Path(document.file.path), document.filename)
+                # a page fetched from a URL is html or a pdf; an upload is a pdf
+                read = (
+                    document_chunking.chunk_file
+                    if document.source_url
+                    else document_chunking.chunk_pdf
+                )
+                chunks = read(Path(document.file.path), document.filename)
             document.chunk_count = add_project_document(
                 client=client, document=document, chunks=chunks
             )
@@ -671,3 +751,40 @@ def search(client: Portkey, query: str, project_id: int | None = None) -> list[d
     response = qdrant.query_points(COLLECTION, query=vector, limit=SEARCH_LIMIT * 2)
     hits += _hits(response, project=False)
     return hits[:SEARCH_LIMIT]
+
+
+def remove_stale_chunks(collection: str, filename: str, chunks: list[dict]) -> int:
+    """Remove the chunks of a document that are not among `chunks`, e.g. the
+    last ones of a page that has become shorter. Returns how many."""
+    qdrant = get_qdrant()
+    keep = {point_id(chunk=chunk) for chunk in chunks}
+    only_this_file = models.Filter(
+        must=[
+            models.FieldCondition(
+                key="filename", match=models.MatchValue(value=filename)
+            )
+        ]
+    )
+    stale = [
+        point.id
+        for point in _scroll_all(
+            qdrant, collection, scroll_filter=only_this_file, with_payload=False
+        )
+        if str(point.id) not in keep
+    ]
+    if stale:
+        qdrant.delete(collection, points_selector=models.PointIdsList(points=stale))
+    return len(stale)
+
+
+def refresh_shared_document(
+    client: Portkey, document: Document, chunks: list[dict]
+) -> dict:
+    """Store the new chunks of a shared page in the live collection, and drop
+    the ones it no longer has. Unchanged chunks are not embedded again."""
+    if document.project_id is not None:
+        raise DocumentsError("only a shared document is refreshed here")
+    collection = live_collection(qdrant=get_qdrant())
+    result = ingest_add(client=client, chunks=chunks)
+    result["removed"] = remove_stale_chunks(collection, document.filename, chunks)
+    return result

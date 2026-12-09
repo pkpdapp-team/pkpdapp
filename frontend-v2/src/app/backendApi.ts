@@ -561,6 +561,15 @@ const injectedRtkApi = api.injectEndpoints({
     >({
       query: (queryArg) => ({ url: `/api/documents/${queryArg.id}/download/` }),
     }),
+    documentsRefreshCreate: build.mutation<
+      DocumentsRefreshCreateApiResponse,
+      DocumentsRefreshCreateApiArg
+    >({
+      query: (queryArg) => ({
+        url: `/api/documents/${queryArg.id}/refresh/`,
+        method: "POST",
+      }),
+    }),
     documentsRetryCreate: build.mutation<
       DocumentsRetryCreateApiResponse,
       DocumentsRetryCreateApiArg
@@ -1748,6 +1757,10 @@ export type DocumentsDestroyApiArg = {
 export type DocumentsDownloadRetrieveApiResponse =
   /** status 200  */ DocumentRead;
 export type DocumentsDownloadRetrieveApiArg = {
+  id: string;
+};
+export type DocumentsRefreshCreateApiResponse = /** status 200  */ DocumentRead;
+export type DocumentsRefreshCreateApiArg = {
   id: string;
 };
 export type DocumentsRetryCreateApiResponse = /** status 200  */ DocumentRead;
@@ -3534,6 +3547,8 @@ export type DatasetCsv = {
 export type Document = {
   /** Leave empty for a document shared by all projects. */
   project?: number | null;
+  /** The page this document was fetched from; empty for an upload. */
+  source_url?: string;
 };
 export type StatusEnum = "processing" | "ready" | "failed";
 export type DocumentRead = {
@@ -3546,11 +3561,18 @@ export type DocumentRead = {
   status: StatusEnum;
   error: string;
   chunk_count: number | null;
+  /** The page this document was fetched from; empty for an upload. */
+  source_url?: string;
+  /** When a PDF was last chunked, or a page last fetched. */
+  updated_at: string | null;
 };
 export type DocumentWrite = {
   /** Leave empty for a document shared by all projects. */
   project?: number | null;
-  file: string;
+  /** The PDF, or for a document with a source URL, the page's HTML. */
+  file?: string;
+  /** The page this document was fetched from; empty for an upload. */
+  source_url?: string;
 };
 export type PatchedDose = {
   /** starting time point of dose, see protocol for units */
@@ -4993,6 +5015,7 @@ export const {
   useDocumentsRetrieveQuery,
   useDocumentsDestroyMutation,
   useDocumentsDownloadRetrieveQuery,
+  useDocumentsRefreshCreateMutation,
   useDocumentsRetryCreateMutation,
   useDoseListQuery,
   useDoseCreateMutation,

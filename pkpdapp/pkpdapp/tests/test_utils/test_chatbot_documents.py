@@ -461,6 +461,38 @@ class ProjectDocumentTestCase(TestCase):
         count = self.qdrant.count(chatbot_documents.PROJECT_COLLECTION).count
         self.assertEqual(count, 1)
 
+    def test_a_failed_embedding_leaves_the_stored_chunks(self):
+        document = self.add("mine.pdf", "TMDD old", count=3)
+        with mock.patch.object(
+            chatbot_documents, "embed", side_effect=RuntimeError("service down")
+        ):
+            with self.assertRaises(RuntimeError):
+                chatbot_documents.add_project_document(
+                    client=None,
+                    document=document,
+                    chunks=project_chunks("mine.pdf", "TMDD new", count=2),
+                )
+        points = list(
+            chatbot_documents._scroll_all(
+                self.qdrant, chatbot_documents.PROJECT_COLLECTION, with_payload=True
+            )
+        )
+        self.assertEqual([p.payload["raw_text"] for p in points], ["TMDD old"] * 3)
+
+    def test_replacing_a_document_with_a_longer_one_keeps_every_chunk(self):
+        document = self.add("mine.pdf", "TMDD old", count=1)
+        chatbot_documents.add_project_document(
+            client=None,
+            document=document,
+            chunks=project_chunks("mine.pdf", "TMDD new", count=3),
+        )
+        points = list(
+            chatbot_documents._scroll_all(
+                self.qdrant, chatbot_documents.PROJECT_COLLECTION, with_payload=True
+            )
+        )
+        self.assertEqual([p.payload["raw_text"] for p in points], ["TMDD new"] * 3)
+
     def test_copy_project_document_reuses_the_chunks_for_the_copy(self):
         original = self.add("mine.pdf", "TMDD in my own data", count=3)
         copy = make_project_document("mine.pdf", self.other)

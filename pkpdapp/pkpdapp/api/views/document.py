@@ -22,6 +22,7 @@ from pkpdapp.api.serializers import DocumentSerializer
 from pkpdapp.api.serializers.document import can_edit_project
 from pkpdapp.api.views.filters import ProjectFilter
 from pkpdapp.utils.chatbot_documents import document_search_enabled
+from pkpdapp.utils.safe_fetch import file_is_pdf
 from pkpdapp.utils.document_processing import (
     fail_stale_documents,
     mark_processing,
@@ -42,8 +43,9 @@ class DocumentViewSet(
 ):
     """Shared documents, plus those of projects the user has access to.
 
-    A user can upload a PDF to a project, which the chatbot can then search,
-    and delete the PDFs of their projects. Shared documents are read-only.
+    A user can upload a PDF to a project, or add a web page by its URL, which
+    the chatbot can then search, refresh a page to fetch it again, and delete
+    the documents of their projects. Shared documents are read-only.
     """
 
     serializer_class = DocumentSerializer
@@ -130,15 +132,43 @@ class DocumentViewSet(
         transaction.on_commit(lambda: start_processing(document.id))
         return Response(self.get_serializer(document).data)
 
+    @extend_schema(request=None, responses=DocumentSerializer)
+    @action(detail=True, methods=["post"])
+    def refresh(self, request, pk=None):
+        """Fetch a page again, replacing what the chatbot searches."""
+        if not document_search_enabled():
+            raise DocumentSearchUnavailable()
+        document = self._get_editable_object()
+        if not document.source_url:
+            return Response(
+                {"detail": "Only a web page can be refreshed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if document.status == Document.Status.PROCESSING:
+            return Response(
+                {"detail": "The document is already being processed."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        # a failed document has no content to fall back on
+        mark_processing(document, refresh=document.status == Document.Status.READY)
+        transaction.on_commit(lambda: start_processing(document.id))
+        return Response(self.get_serializer(document).data)
+
     @action(detail=True, methods=["get"])
     def download(self, request, pk=None):
         document = self.get_object()
         try:
-            pdf = document.file.open("rb")
+            file = document.file.open("rb")
         except (FileNotFoundError, ValueError):  # no file, or none stored
             raise Http404("document file not found")
-        return FileResponse(
-            pdf,
-            content_type="application/pdf",
-            filename=document.filename,
+        if file_is_pdf(file):
+            return FileResponse(
+                file, content_type="application/pdf", filename=document.filename
+            )
+        # a saved web page: shown as text, never run as a page of this site
+        response = FileResponse(file, content_type="text/plain; charset=utf-8")
+        response["Content-Disposition"] = (
+            f'attachment; filename="{document.filename.replace(chr(34), "")}.html"'
         )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

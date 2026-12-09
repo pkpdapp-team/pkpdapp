@@ -379,6 +379,9 @@ def build_maximal_project():
     # --- document (a ready upload; shared ones belong to no project)
     document = Document(
         filename="my document.pdf", project=project, chunk_count=7,
+        source_url="https://docs.example.com/my-document",
+        updated_at=datetime.datetime(
+            2024, 5, 7, 7, 8, 9, tzinfo=datetime.timezone.utc),
         processing_started_at=datetime.datetime(
             2024, 5, 6, 7, 8, 9, tzinfo=datetime.timezone.utc))
     document.file.save("my document.pdf", ContentFile(b"%PDF-1.4 maximal"))

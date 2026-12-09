@@ -7,6 +7,8 @@ excluded from the Docker build.
 | Folder | Contents |
 | --- | --- |
 | `pdfs/` | the source PDFs |
+| `pages/` | the web pages fetched by `documents chunk --url`, and a `pages.json` listing their addresses |
+| `urls.txt` | optional: the addresses of the pages to fetch, one per line |
 | `docling/` | one docling JSON per PDF, made by `documents chunk` |
 | `chunks.jsonl` | the chunks of all documents, made by `documents chunk` |
 

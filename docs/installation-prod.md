@@ -102,6 +102,9 @@ Lets the chatbot search documents stored in a [Qdrant](https://qdrant.tech) data
 - `QDRANT_URL`: Qdrant server URL (set by `docker-compose.qdrant.yml`)
 - `QDRANT_API_KEY` (optional): Qdrant API key
 - `DOCUMENT_UPLOAD_MAX_BYTES` (optional): the largest PDF a user can upload to a project, 50 MB by default (nginx allows 55 MB; raise `client_max_body_size` in `nginx.default.template` with it)
+- `URL_FETCH_MAX_BYTES` (optional): the largest web page the server fetches, 20 MB by default
+- `URL_FETCH_TIMEOUT` (optional): seconds to wait for a site, 20 by default
+- `URL_FETCH_ALLOWED_HOSTS` (optional): comma separated host names that may be fetched although they resolve to a private address. Leave it empty in production; see [Web pages](#web-pages)
 
 ### Frontend Environment Variables
 
@@ -258,6 +261,27 @@ docker compose exec app python manage.py documents rebuild-projects
 Project documents are not searchable while this runs. A document that cannot be rebuilt is marked `failed`, so its owner can retry it; if the command is interrupted, run it again, which re-reads the PDFs of any document left without chunks.
 
 When the server starts, `start-server.sh` runs `documents cleanup`. It marks uploads that were still processing as failed, because a restart stops their processing, and removes the chunks of project documents that no longer exist. It never stops the server from starting. You can run it yourself at any time.
+
+### Web pages
+
+A user can also add a web page to a project by its address, and an administrator can add pages to the shared documents. The server fetches the page, keeps its HTML as the document's file, and chunks it like a PDF with docling. A page is a snapshot of when it was fetched; "Refresh page" in the document's menu fetches it again and replaces its chunks (a page that is unchanged is not embedded again, and a page that cannot be fetched keeps the content it had, with the reason shown). The chatbot cites a page by its own address.
+
+Because the server fetches addresses given by users, and it can reach the database, Qdrant and the cloud metadata service, `pkpdapp/pkpdapp/utils/safe_fetch.py` only fetches public addresses: http and https on ports 80 and 443, no credentials in the address, no address that resolves to a private, loopback, link-local or reserved address (checked when the connection is opened, so a name that changes its answer is caught, and again for every redirect), at most 5 redirects, a size and time limit, html and pdf only, and no proxy. It sends a `User-Agent` naming PKPDApp and obeys `robots.txt`. Pages that need JavaScript to show their text, or a login, give no usable text and fail.
+
+To add pages to the shared documents, name them when chunking (`documents/urls.txt` has one address per line; `#` starts a comment) and ingest as before; the fetched pages are kept in `documents/pages/`, which `ingest` reads from `--pages` (copy it to the server like `pdfs/`):
+
+```bash
+python manage.py documents chunk --urls-file ../documents/urls.txt
+docker compose exec app python manage.py documents ingest /documents/chunks.jsonl --pdfs /documents/pdfs --pages /documents/pages
+```
+
+To fetch the shared pages again and update the live collection with the ones that changed, run this on the server, e.g. from cron:
+
+```bash
+docker compose exec app python manage.py documents refresh-urls
+```
+
+It embeds only the changed chunks and removes the chunks a shorter page no longer has. Name one or more addresses to refresh only those.
 
 See `python manage.py documents <action> --help` for the options of each action, e.g. `documents ingest --help`.
 

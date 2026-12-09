@@ -471,7 +471,8 @@ def _hit_document_key(hit):
 
 
 def _document_ids(hits):
-    """Map the hits' keys (see _hit_document_key) to the ids of their Documents."""
+    """Map the hits' keys (see _hit_document_key) to the id, the source URL
+    (empty for a PDF) and the update time of their Documents."""
     shared = {h.get("filename") for h in hits if not h.get("project")}
     project = {h.get("document_id") for h in hits if h.get("project")}
     documents = (
@@ -480,10 +481,11 @@ def _document_ids(hits):
             | Q(project__isnull=False, id__in=project)
         )
         .exclude(file="")
-        .values_list("id", "filename", "project_id")
+        .values_list("id", "filename", "project_id", "source_url", "updated_at")
     )
     return {
-        (id if project_id else filename): id for id, filename, project_id in documents
+        (id if project_id else filename): (id, source_url, updated_at)
+        for id, filename, project_id, source_url, updated_at in documents
     }
 
 
@@ -499,8 +501,13 @@ def _format_hit(hit, document_ids):
     key = _hit_document_key(hit)
     origin = "From the user's uploaded document" if hit.get("project") else "From"
     if key in document_ids:
-        url = reverse("document-download", args=[document_ids[key]])
-        source = f"{origin} [{label}]({url}{anchor})"
+        document_id, source_url, updated_at = document_ids[key]
+        # a web page is cited by its own address
+        url = source_url or reverse("document-download", args=[document_id])
+        source = f"{origin} [{label}]({url}{'' if source_url else anchor})"
+        if source_url and updated_at:
+            # the page may have changed since, so say how old the passage is
+            source += f" (fetched {updated_at:%-d %b %Y})"
     else:
         source = f"{origin} {label}"
     headings = hit.get("headings")

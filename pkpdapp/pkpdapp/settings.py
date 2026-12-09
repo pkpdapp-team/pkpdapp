@@ -335,6 +335,21 @@ QDRANT_API_KEY = os.environ.get("QDRANT_API_KEY")
 DOCUMENT_UPLOAD_MAX_BYTES = int(
     os.environ.get("DOCUMENT_UPLOAD_MAX_BYTES", 50 * 1024 * 1024)
 )
+# Fetching a web page for a document (or, later, for the chatbot): see
+# pkpdapp.utils.safe_fetch. Pages are fetched by the server, so what it may
+# reach is restricted there; URL_FETCH_ALLOWED_HOSTS lists host names that are
+# allowed even though they resolve to a private address (e.g. in development).
+URL_FETCH_MAX_BYTES = int(os.environ.get("URL_FETCH_MAX_BYTES", 20 * 1024 * 1024))
+URL_FETCH_TIMEOUT = float(os.environ.get("URL_FETCH_TIMEOUT", 20))
+URL_FETCH_ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get("URL_FETCH_ALLOWED_HOSTS", "").split(",")
+    if h.strip()
+]
+URL_FETCH_USER_AGENT = os.environ.get(
+    "URL_FETCH_USER_AGENT",
+    "PKPDApp-document-fetcher (+https://github.com/pkpdapp-team/pkpdapp)",
+)
 
 
 def _env_float(name):

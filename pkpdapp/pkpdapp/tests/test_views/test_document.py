@@ -17,6 +17,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from pkpdapp.api.serializers import DocumentSerializer
 from pkpdapp.models import Compound, Document, Project, ProjectAccess
+from pkpdapp.utils import safe_fetch
 
 
 class DocumentViewTestCase(APITestCase):
@@ -290,3 +291,194 @@ class DocumentUploadTestCase(DocumentViewTestCase):
         response = self.client.get(f"/api/documents/{self.mine.id}/")
         self.assertEqual(response.data["status"], "failed")
         self.assertIn("interrupted", response.data["error"])
+
+
+@override_settings(QDRANT_URL="http://qdrant:6333", CHATBOT_EMBEDDING_MODEL="model")
+class DocumentUrlTestCase(DocumentViewTestCase):
+    """Adding a web page to a project by its URL."""
+
+    URL = "https://docs.example.com/guide/intro"
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch("pkpdapp.api.views.document.start_processing")
+        self.start_processing = patch.start()
+        self.addCleanup(patch.stop)
+        # no lookups: the host check has its own tests
+        patch = mock.patch(
+            "pkpdapp.api.serializers.document.check_url",
+            side_effect=safe_fetch.canonical_url,
+        )
+        self.check_url = patch.start()
+        self.addCleanup(patch.stop)
+
+    def add_url(self, url=URL, project=None, **extra):
+        project = project or self.project
+        data = {"project": project.id, "source_url": url, **extra}
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post("/api/documents/", data, format="multipart")
+
+    def make_page(self, status_value="ready", project=None):
+        document = Document(
+            filename="docs.example.com/page",
+            project=project or self.project,
+            source_url="https://docs.example.com/page",
+            status=status_value,
+            chunk_count=3 if status_value == "ready" else None,
+        )
+        document.file.save("page.html", ContentFile(b"<p>hi</p>"))
+        return document
+
+    def test_adding_a_url_starts_processing(self):
+        response = self.add_url()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["filename"], "docs.example.com/guide/intro")
+        self.assertEqual(response.data["source_url"], self.URL)
+        self.assertEqual(response.data["status"], "processing")
+        document = Document.objects.get(pk=response.data["id"])
+        self.assertEqual(document.project, self.project)
+        self.assertFalse(document.file)  # fetched in the background
+        self.start_processing.assert_called_once_with(document.id)
+
+    def test_the_url_is_stored_in_its_canonical_form(self):
+        response = self.add_url("HTTPS://Docs.Example.com:443/guide/intro#top")
+        self.assertEqual(response.data["source_url"], self.URL)
+
+    def test_the_same_page_cannot_be_added_twice(self):
+        self.add_url()
+        response = self.add_url()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("source_url", response.data)
+
+    def test_two_projects_can_add_the_same_page(self):
+        self.add_url()
+        self.other_project.users.add(self.user)
+        self.assertEqual(
+            self.add_url(project=self.other_project).status_code,
+            status.HTTP_201_CREATED,
+        )
+
+    def test_pages_with_the_same_name_get_a_number(self):
+        self.add_url("https://docs.example.com/guide/intro?a=1")
+        response = self.add_url("https://docs.example.com/guide/intro?a=1&b=2")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            response.data["filename"], "docs.example.com/guide/intro?a=1&b=2"
+        )
+        Document.objects.filter(pk=response.data["id"]).update(
+            filename="docs.example.com/guide/intro"
+        )
+        third = self.add_url(self.URL)
+        self.assertEqual(
+            third.data["filename"], "docs.example.com/guide/intro (2)"
+        )
+
+    def test_a_refused_url_is_a_validation_error(self):
+        self.check_url.side_effect = safe_fetch.FetchError("Not a public address.")
+        response = self.add_url("http://169.254.169.254/")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Not a public address.", str(response.data["source_url"]))
+        self.start_processing.assert_not_called()
+
+    def test_a_url_to_this_machine_is_refused_for_real(self):
+        self.check_url.side_effect = safe_fetch.check_url
+        for url in ["http://localhost/", "http://127.0.0.1/", "http://[::1]/x"]:
+            with self.subTest(url=url):
+                response = self.add_url(url)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_give_a_file_or_a_url_but_not_both_or_neither(self):
+        both = self.client.post(
+            "/api/documents/",
+            {
+                "project": self.project.id,
+                "source_url": self.URL,
+                "file": SimpleUploadedFile("a.pdf", PDF, "application/pdf"),
+            },
+            format="multipart",
+        )
+        self.assertEqual(both.status_code, status.HTTP_400_BAD_REQUEST)
+        neither = self.client.post(
+            "/api/documents/", {"project": self.project.id}, format="multipart"
+        )
+        self.assertEqual(neither.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_adding_to_another_project_is_refused(self):
+        response = self.add_url(project=self.other_project)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_read_only_collaborator_cannot_add_a_url(self):
+        ProjectAccess.objects.filter(user=self.user, project=self.project).update(
+            read_only=True
+        )
+        self.assertEqual(self.add_url().status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_adding_a_url_is_unavailable_without_document_search(self):
+        with override_settings(QDRANT_URL=None):
+            response = self.add_url()
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    def test_refresh_fetches_a_ready_page_again_keeping_its_content(self):
+        document = self.make_page("ready")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f"/api/documents/{document.id}/refresh/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        document.refresh_from_db()
+        self.assertEqual(document.status, "processing")
+        self.assertEqual(document.chunk_count, 3)  # the fallback
+        self.start_processing.assert_called_once_with(document.id)
+
+    def test_refresh_of_a_failed_page_starts_from_nothing(self):
+        document = self.make_page("failed")
+        response = self.client.post(f"/api/documents/{document.id}/refresh/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        document.refresh_from_db()
+        self.assertIsNone(document.chunk_count)
+
+    def test_refresh_refuses_a_page_being_processed(self):
+        document = self.make_page("processing")
+        response = self.client.post(f"/api/documents/{document.id}/refresh/")
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.start_processing.assert_not_called()
+
+    def test_refresh_refuses_an_uploaded_pdf(self):
+        response = self.client.post(f"/api/documents/{self.mine.id}/refresh/")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_refresh_refuses_shared_other_and_read_only_documents(self):
+        page = self.make_page("ready", project=self.other_project)
+        self.assertEqual(
+            self.client.post(f"/api/documents/{page.id}/refresh/").status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        shared = self.make_document("shared-page.pdf", None)
+        shared.source_url = "https://docs.example.com/shared"
+        shared.save()
+        self.assertEqual(
+            self.client.post(f"/api/documents/{shared.id}/refresh/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        mine = self.make_page("ready")
+        ProjectAccess.objects.filter(user=self.user, project=self.project).update(
+            read_only=True
+        )
+        self.assertEqual(
+            self.client.post(f"/api/documents/{mine.id}/refresh/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_a_saved_page_downloads_as_text_not_as_a_page(self):
+        document = self.make_page("ready")
+        response = self.download(document)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response["Content-Type"].startswith("text/plain"))
+        self.assertTrue(response["Content-Disposition"].startswith("attachment"))
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+
+    def test_download_of_a_page_not_yet_fetched_is_a_404(self):
+        response = self.add_url()
+        new_id = response.data["id"]
+        self.assertEqual(
+            self.client.get(f"/api/documents/{new_id}/download/").status_code,
+            status.HTTP_404_NOT_FOUND,
+        )

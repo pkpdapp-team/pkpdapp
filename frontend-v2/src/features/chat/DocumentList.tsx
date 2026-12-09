@@ -12,9 +12,14 @@ import {
   MenuItem,
   Skeleton,
   Stack,
+  TextField,
   Typography,
 } from "@mui/material";
-import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
+import NoteAddOutlinedIcon from "@mui/icons-material/NoteAddOutlined";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ConfirmationDialog from "../../components/ConfirmationDialog";
@@ -46,6 +51,8 @@ function statusText(doc: DocumentRead): string {
   if (doc.status === "processing") return "Processing…";
   if (doc.status === "failed")
     return `Failed${doc.error ? `: ${doc.error}` : ""}`;
+  // a page that could not be refreshed keeps its old content, and says why
+  if (doc.error) return `Ready. ${doc.error}`;
   return "Ready";
 }
 
@@ -54,11 +61,24 @@ const DocumentList: FC<DocumentListProps> = ({
   projectName,
   onBack,
 }) => {
-  const { documents, upload, isUploading, destroy, retry, isLoading } =
-    useDocuments(projectId);
+  const {
+    documents,
+    upload,
+    addUrl,
+    isUploading,
+    destroy,
+    retry,
+    refresh,
+    isLoading,
+  } = useDocuments(projectId);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [urlDialogOpen, setUrlDialogOpen] = useState(false);
+  const [url, setUrl] = useState("");
 
+  const [addMenuAnchorEl, setAddMenuAnchorEl] = useState<HTMLElement | null>(
+    null,
+  );
   const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
   const [menuDocumentId, setMenuDocumentId] = useState<number | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -71,6 +91,37 @@ const DocumentList: FC<DocumentListProps> = ({
     setUploadError(null);
     try {
       await upload(file).unwrap();
+    } catch (err) {
+      setUploadError(errorMessage(err));
+    }
+  };
+
+  const menuDocument = documents.find((d) => d.id === menuDocumentId);
+
+  const handleUrlClose = () => {
+    setUrlDialogOpen(false);
+    setUrl("");
+  };
+
+  const handleUrlSubmit = async () => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    setUploadError(null);
+    handleUrlClose();
+    try {
+      await addUrl(trimmed).unwrap();
+    } catch (err) {
+      setUploadError(errorMessage(err));
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (menuDocumentId === null) return;
+    const id = menuDocumentId;
+    handleMenuClose();
+    setUploadError(null);
+    try {
+      await refresh(id).unwrap();
     } catch (err) {
       setUploadError(errorMessage(err));
     }
@@ -124,12 +175,13 @@ const DocumentList: FC<DocumentListProps> = ({
           </Typography>
           <IconButton
             size="small"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={(e) => setAddMenuAnchorEl(e.currentTarget)}
             aria-label="Add document"
+            aria-haspopup="menu"
             color="primary"
             disabled={projectId === null || isUploading}
           >
-            <UploadFileOutlinedIcon sx={{ fontSize: 18 }} />
+            <NoteAddOutlinedIcon sx={{ fontSize: 18 }} />
           </IconButton>
           <input
             ref={fileInputRef}
@@ -181,7 +233,7 @@ const DocumentList: FC<DocumentListProps> = ({
                 textAlign: "center",
               }}
             >
-              Upload a PDF to let the assistant search it.
+              Upload a PDF or add a web page to let the assistant search it.
             </Typography>
           </Stack>
         ) : (
@@ -223,7 +275,9 @@ const DocumentList: FC<DocumentListProps> = ({
                   sx={{ px: 2, pr: 5, py: 0.5 }}
                   primary={
                     <Link
-                      href={`/api/documents/${doc.id}/download/`}
+                      href={
+                        doc.source_url || `/api/documents/${doc.id}/download/`
+                      }
                       target="_blank"
                       rel="noopener noreferrer"
                       underline="hover"
@@ -238,7 +292,9 @@ const DocumentList: FC<DocumentListProps> = ({
                       sx={{ display: "flex", flexDirection: "column" }}
                     >
                       <Box component="span" sx={{ fontSize: "0.8rem" }}>
-                        {formatRelativeDate(doc.created_at)}
+                        {doc.source_url && doc.updated_at
+                          ? `Fetched ${formatRelativeDate(doc.updated_at)}`
+                          : formatRelativeDate(doc.created_at)}
                       </Box>
                       <Box
                         component="span"
@@ -247,7 +303,9 @@ const DocumentList: FC<DocumentListProps> = ({
                           color:
                             doc.status === "failed"
                               ? "error.main"
-                              : "text.secondary",
+                              : doc.error
+                                ? "warning.main"
+                                : "text.secondary",
                         }}
                       >
                         {statusText(doc)}
@@ -284,14 +342,70 @@ const DocumentList: FC<DocumentListProps> = ({
       </Box>
 
       <Menu
+        anchorEl={addMenuAnchorEl}
+        open={Boolean(addMenuAnchorEl)}
+        onClose={() => setAddMenuAnchorEl(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            setAddMenuAnchorEl(null);
+            fileInputRef.current?.click();
+          }}
+        >
+          Add PDF file
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setAddMenuAnchorEl(null);
+            setUrlDialogOpen(true);
+          }}
+        >
+          Add web page
+        </MenuItem>
+      </Menu>
+
+      <Menu
         anchorEl={menuAnchorEl}
         open={Boolean(menuAnchorEl)}
         onClose={handleMenuClose}
       >
+        {menuDocument?.source_url && menuDocument.status !== "processing" && (
+          <MenuItem onClick={handleRefresh}>Refresh page</MenuItem>
+        )}
         <MenuItem onClick={handleDeleteClick} sx={{ color: "error.main" }}>
           Delete document
         </MenuItem>
       </Menu>
+
+      <Dialog
+        open={urlDialogOpen}
+        onClose={handleUrlClose}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>Add web page</DialogTitle>
+        <DialogContent>
+          <TextField
+            fullWidth
+            size="small"
+            margin="dense"
+            label="Web page address"
+            placeholder="https://example.com/page"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleUrlSubmit();
+            }}
+            helperText="The page is saved when you add it; refresh it to fetch it again."
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleUrlClose}>Cancel</Button>
+          <Button onClick={handleUrlSubmit} disabled={!url.trim()}>
+            Add
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <ConfirmationDialog
         open={deleteDialogOpen}
