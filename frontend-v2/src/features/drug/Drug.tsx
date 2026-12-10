@@ -71,6 +71,10 @@ export const DOUBLE_TABLE_SECOND_BREAKPOINTS = [
   },
 ];
 
+// Grid breakpoints follow viewport width, not the (chat-panel-shrunk) content
+// area, so keep form columns from collapsing when the chat is open.
+const FIELD_COLUMN_MIN_WIDTH = "24rem";
+
 interface DrugFormProps {
   project: ProjectRead;
   compound: CompoundRead;
@@ -248,7 +252,7 @@ const DrugForm: FC<DrugFormProps> = ({
           }}
         >
           <Grid
-            sx={{ paddingRight: "2rem" }}
+            sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH, paddingRight: "2rem" }}
             size={{
               xl: 3,
               xs: 7,
@@ -286,7 +290,7 @@ const DrugForm: FC<DrugFormProps> = ({
           }}
         >
           <Grid
-            sx={{ paddingRight: "2rem" }}
+            sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH, paddingRight: "2rem" }}
             size={{
               xl: 3,
               xs: 7,

@@ -30,6 +30,10 @@ import { PKEffectModelSelect } from "./PKEffectModelSelect";
 import { PKTagSelect } from "./PKTagSelect";
 import { PDTagSelect } from "./PDTagSelect";
 
+// Grid breakpoints follow viewport width, not the (chat-panel-shrunk) content
+// area, so keep form columns from collapsing when the chat is open.
+const FIELD_COLUMN_MIN_WIDTH = "24rem";
+
 interface Props {
   model: CombinedModelRead;
   project: ProjectRead;
@@ -162,6 +166,7 @@ const PKPDModelTab: FC<Props> = ({
     }}>
       <Grid container spacing={2}>
         <Grid
+          sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH }}
           size={{
             xl: 4,
             md: 8,
@@ -212,6 +217,7 @@ const PKPDModelTab: FC<Props> = ({
       </Grid>
       <Grid container spacing={2}>
         <Grid
+          sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH }}
           size={{
             xl: 4,
             md: 8,
@@ -317,6 +323,7 @@ const PKPDModelTab: FC<Props> = ({
       </Grid>
       <Grid container spacing={2}>
         <Grid
+          sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH }}
           size={{
             xl: 4,
             md: 8,
@@ -370,6 +377,7 @@ const PKPDModelTab: FC<Props> = ({
       </Grid>
       <Grid container spacing={2}>
         <Grid
+          sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH }}
           size={{
             xl: 4,
             md: 8,
@@ -390,6 +398,7 @@ const PKPDModelTab: FC<Props> = ({
         }} />
         {pdIsTumourGrowth && (
           <Grid
+            sx={{ minWidth: FIELD_COLUMN_MIN_WIDTH }}
             size={{
               xl: 4,
               md: 8,
