@@ -12,6 +12,7 @@ export default function useSubjectGroups() {
     data: groups,
     refetch: refetchGroups,
     isLoading,
+    isError,
   } = useSubjectGroupListQuery(
     { projectId: selectedProjectOrZero },
     { skip: !selectedProject },
@@ -33,5 +34,6 @@ export default function useSubjectGroups() {
     groups: sortedGroups,
     refetchGroups,
     isLoading,
+    isError,
   };
 }

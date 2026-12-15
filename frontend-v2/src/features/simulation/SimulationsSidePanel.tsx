@@ -115,6 +115,7 @@ type SimulationsSidePanelType = {
   setNoiseModelByVar: (value: Record<number, NoiseModel>) => void;
   optimiseResult: OptimiseResponse | null;
   exportSimulation: () => void;
+  canExport: boolean;
   showReference: boolean;
   setShowReference: (reference: boolean) => void;
   useLegacySolver: boolean;
@@ -258,6 +259,7 @@ export const SimulationsSidePanel = ({
   setNoiseModelByVar,
   optimiseResult,
   exportSimulation,
+  canExport,
   showReference,
   setShowReference,
   useLegacySolver,
@@ -748,7 +750,11 @@ export const SimulationsSidePanel = ({
             </Box>
           </Box>
           <Box sx={{ display: "flex", justifyContent: "center" }}>
-            <Button variant="contained" onClick={exportSimulation}>
+            <Button
+              variant="contained"
+              onClick={exportSimulation}
+              disabled={!canExport}
+            >
               Export to CSV
             </Button>
             <HelpButton title={"Export to CSV"}>
