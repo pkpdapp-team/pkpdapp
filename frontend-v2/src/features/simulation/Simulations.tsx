@@ -341,7 +341,10 @@ const SimulationsTab: FC<SimulationsTabProps> = ({
     }
   }, [initialiseSliderSettings, reset, simulation, variables]);
 
-  const [exportSimulation, { error: exportSimulateErrorBase }] =
+  const [
+    exportSimulation,
+    { error: exportSimulateErrorBase, canExport },
+  ] =
     useExportSimulation({
       simInputs,
       model,
@@ -754,6 +757,7 @@ const SimulationsTab: FC<SimulationsTabProps> = ({
         setNoiseModelByVar={setNoiseModelByVar}
         optimiseResult={optimiseResult}
         exportSimulation={exportSimulation}
+        canExport={canExport}
         showReference={showReference}
         setShowReference={setShowReference}
         useLegacySolver={useLegacySolver}

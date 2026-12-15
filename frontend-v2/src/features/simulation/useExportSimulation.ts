@@ -52,9 +52,17 @@ export default function useExportSimulation({
   project,
 }: iExportSimulation): [
     () => void,
-    { error: FetchBaseQueryError | SerializedError | undefined },
+    {
+      error: FetchBaseQueryError | SerializedError | undefined;
+      canExport: boolean;
+    },
   ] {
-  const { groups } = useSubjectGroups();
+  const {
+    groups,
+    isLoading: isGroupsLoading,
+    isError: isGroupsError,
+  } = useSubjectGroups();
+  const groupsReady = !isGroupsLoading && !isGroupsError;
   const { compound, protocols } = useProtocols();
   const { data: variables } = useVariableListQuery(
     { dosedPkModelId: model?.id || 0 },
@@ -74,7 +82,7 @@ export default function useExportSimulation({
       protocols &&
       compound &&
       project &&
-      groups
+      groupsReady
     ) {
       console.log("Export to CSV: simulating with params", simInputs.variables);
       simulate({
@@ -110,7 +118,11 @@ export default function useExportSimulation({
             [...varNames, "Group"],
             ...centralData.flatMap((data) => {
               const group = groups.find((g) => g.id === data.group);
-              const label = group?.id_in_dataset || group?.name || "";
+              // no group id => simulation has no subject groups
+              const label =
+                data.group == null
+                  ? ""
+                  : group?.name ?? `Unknown group (id ${data.group})`;
               return parseResponse(data, timeCol, label);
             }),
           ];
@@ -128,5 +140,8 @@ export default function useExportSimulation({
     }
   };
 
-  return [exportSimulation, { error: simulateErrorBase }];
+  return [
+    exportSimulation,
+    { error: simulateErrorBase, canExport: groupsReady },
+  ];
 }
